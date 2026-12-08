@@ -83,7 +83,7 @@ from .workflow_store import (
     store_to_specs,
 )
 
-PLUGIN_VERSION = "1.1.1"
+PLUGIN_VERSION = "1.2.0"
 PANEL_VIEW = "workflow"
 
 _PLUGIN: "DifyPlugin | None" = None
@@ -275,7 +275,8 @@ class DifyRunWorkflowTool(FunctionTool[AstrAgentContext]):
     name: str = "dify_run_workflow"
     description: str = (
         "调用 Dify 工作流处理用户的请求并返回工作流输出。"
-        "text 填用户原始需求；workflow 可选，仅在存在多个工作流且用户指明了哪一个时填写；"
+        "workflow 必填：先调用 dify_list_workflows 查看可用名称，再选择最合适的一个；"
+        "text 填用户原始需求；"
         "inputs 可选：若用户请求里含结构化参数（如角色 ID、订单号），"
         "把主输入变量也放进 inputs（键名见工作流列表），它的值优先于 text；text 仍填用户原话。"
         "工作流耗时可能较长，调用后耐心等待结果。"
@@ -290,7 +291,7 @@ class DifyRunWorkflowTool(FunctionTool[AstrAgentContext]):
                 },
                 "workflow": {
                     "type": "string",
-                    "description": "工作流名称（可选）。仅在多工作流且用户指明时填写，否则用默认工作流。",
+                    "description": "工作流名称（必填），必须与 dify_list_workflows 返回的名称完全一致。",
                 },
                 "inputs": {
                     "type": "object",
@@ -301,7 +302,7 @@ class DifyRunWorkflowTool(FunctionTool[AstrAgentContext]):
                     "additionalProperties": True,
                 },
             },
-            "required": ["text"],
+            "required": ["text", "workflow"],
         }
     )
 
@@ -315,6 +316,8 @@ class DifyRunWorkflowTool(FunctionTool[AstrAgentContext]):
         if not text:
             return "调用失败：text 不能为空。"
         workflow = str(kwargs.get("workflow") or "").strip()
+        if not workflow:
+            return "调用失败：请先调用 dify_list_workflows 选择工作流，并填写 workflow 名称。"
         inputs = kwargs.get("inputs")
         if inputs is not None and not isinstance(inputs, dict):
             return "调用失败：inputs 必须是对象。"
@@ -609,7 +612,14 @@ class DifyPlugin(Star):
         specs = self.get_specs()
         if not specs:
             return "还没有可用的 Dify 工作流，请先在插件面板「Dify 工作流」中添加。"
-        spec = pick_workflow(specs, workflow)
+        if workflow:
+            spec = pick_workflow(specs, workflow)
+        elif len(specs) == 1:
+            spec = specs[0]
+        else:
+            raise DifyConfigError(
+                "请指定工作流名称（当前有多个工作流，不再使用默认工作流）"
+            )
         inputs: dict[str, Any] = dict(spec.extra_inputs)
         explicit_main: Any = None
         if extra_inputs:
@@ -684,7 +694,24 @@ class DifyPlugin(Star):
                 )
                 return
 
-            workflow, text = self._split_workflow_argument(specs, args)
+            if len(specs) == 1:
+                workflow, text = specs[0], args
+                name_match = re.match(r"^(\S+)\s+([\s\S]+)$", args)
+                if name_match and name_match.group(1).lower() == workflow.name.lower():
+                    text = name_match.group(2).strip()
+            else:
+                try:
+                    workflow, text = self._split_workflow_argument(specs, args)
+                except DifyConfigError as e:
+                    yield event.plain_result(f"Dify 配置错误：{e}")
+                    return
+                if workflow is None:
+                    yield event.plain_result(
+                        "请指定工作流名称，例如：/dify 工作流名 内容\n"
+                        "可用："
+                        + "、".join(s.name for s in specs)
+                    )
+                    return
             if not text:
                 yield event.plain_result(
                     f"请在指令后输入内容，例如：/dify {workflow.name} 你要处理的内容"
@@ -707,8 +734,8 @@ class DifyPlugin(Star):
 
     def _split_workflow_argument(
         self, specs: list[WorkflowSpec], args: str
-    ) -> tuple[WorkflowSpec, str]:
-        """支持 /dify 名称 内容、/dify -w 名称 内容、/dify 内容。"""
+    ) -> tuple[WorkflowSpec | None, str]:
+        """支持 /dify 名称 内容、/dify -w 名称 内容；没有名称时返回 None。"""
         named = re.match(
             r'^(?:-w|--workflow)\s+(?:"([^"]+)"|(\S+))\s+([\s\S]+)$', args
         )
@@ -724,7 +751,7 @@ class DifyPlugin(Star):
                 if spec.name.lower() == first.lower():
                     return spec, rest.strip()
 
-        return pick_workflow(specs, None), args.strip()
+        return None, args.strip()
 
     def _help_text(self) -> str:
         try:
@@ -738,9 +765,9 @@ class DifyPlugin(Star):
             names = ""
         lines = [
             "Dify 工作流用法：",
-            "/dify <内容> —— 用默认工作流处理",
             "/dify <工作流名> <内容> —— 指定工作流",
             '/dify -w "<工作流名>" <内容> —— 显式指定工作流（名称含空格时加引号）',
+            "/dify <内容> —— 只有一个工作流时可省略名称",
             "/dify 列表 —— 查看已配置工作流",
             "工作流在 AstrBot 插件面板「Dify 工作流」中配置。",
             count,

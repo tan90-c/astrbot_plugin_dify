@@ -204,7 +204,7 @@ def normalize_store(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, dict):
         return store
     store["settings"] = normalize_settings(raw.get("settings"))
-    store["default_workflow"] = _clean_str(raw.get("default_workflow"), 64)
+    store["default_workflow"] = ""
     workflows: list[dict[str, Any]] = []
     seen: set[str] = set()
     existing: dict[str, dict[str, Any]] = {}
@@ -222,8 +222,6 @@ def normalize_store(raw: Any) -> dict[str, Any]:
         existing[entry["name"]] = entry
         workflows.append(entry)
     store["workflows"] = workflows
-    if store["default_workflow"] and store["default_workflow"] not in seen:
-        store["default_workflow"] = ""
     return store
 
 
@@ -253,13 +251,9 @@ def build_store_from_payload(payload: Any, existing_store: dict[str, Any] | None
         seen.add(entry["name"])
         workflows.append(entry)
 
-    default = _clean_str(payload.get("default_workflow"), 64)
-    if default and default not in seen:
-        raise ValueError(f"默认工作流不存在：{default}")
-
     return {
         "version": STORE_VERSION,
-        "default_workflow": default,
+        "default_workflow": "",
         "settings": settings,
         "workflows": workflows,
     }
@@ -278,7 +272,6 @@ def public_store(store: dict[str, Any]) -> dict[str, Any]:
         workflows.append(entry)
     return {
         "version": STORE_VERSION,
-        "default_workflow": store.get("default_workflow", ""),
         "settings": store.get("settings") or default_settings(),
         "workflows": workflows,
     }
@@ -319,12 +312,6 @@ def store_to_specs(store: dict[str, Any]) -> list[WorkflowSpec]:
             specs.append(entry_to_spec(entry, settings))
         except DifyConfigError:
             continue
-    default = str(store.get("default_workflow") or "").strip()
-    if default:
-        for i, spec in enumerate(specs):
-            if spec.name == default:
-                specs = [spec] + specs[:i] + specs[i + 1 :]
-                break
     return specs
 
 
@@ -379,7 +366,6 @@ def store_from_legacy_config(config: Any) -> dict[str, Any]:
         {"max_output_chars": get("max_output_chars", 4000)}
     )
     store["workflows"] = workflows
-    store["default_workflow"] = _clean_str(get("default_workflow"), 64)
     return normalize_store(store)
 
 

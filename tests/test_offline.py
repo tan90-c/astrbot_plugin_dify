@@ -583,7 +583,7 @@ async def test_plugin(plugin: types.ModuleType, port: int) -> None:
 
     # /dify 内容
     results = [r async for r in instance.dify_command(FakeEvent("/dify 你好"))]
-    check(results and "回声:你好" in results[0].chain[0].text, "指令默认工作流")
+    check(results and "回声:你好" in results[0].chain[0].text, "单工作流可省略名称")
     check(results[0].markdown is False, "强制纯文本")
 
     # /dify 帮助
@@ -601,7 +601,7 @@ async def test_plugin(plugin: types.ModuleType, port: int) -> None:
     # LLM 工具（此时 _PLUGIN 指向单工作流实例）
     tool = plugin.DifyRunWorkflowTool()
     tool_ctx = SimpleNamespace(context=SimpleNamespace(event=FakeEvent("x", sender="999")))
-    out = await tool.call(tool_ctx, text="工具输入")
+    out = await tool.call(tool_ctx, text="工具输入", workflow="default")
     check("回声:工具输入" in str(out), f"LLM 工具：{out}")
 
     list_tool = plugin.DifyListWorkflowsTool()
@@ -625,6 +625,8 @@ async def test_plugin(plugin: types.ModuleType, port: int) -> None:
     check("回声:指定" in results[0].chain[0].text, " -w 指定工作流")
     results = [r async for r in instance2.dify_command(FakeEvent('/dify -w "角色 查询" 带空格'))]
     check("回声:带空格" in results[0].chain[0].text, "-w 引号名称")
+    results = [r async for r in instance2.dify_command(FakeEvent("/dify 没写工作流名"))]
+    check("请指定工作流名称" in results[0].chain[0].text, "多工作流必须指定名称")
 
     # 配置错误提示
     bad, _, _ = make_plugin(plugin, {"base_url": "", "api_key": ""})
@@ -663,7 +665,6 @@ async def test_panel(plugin: types.ModuleType, port: int) -> None:
 
     payload = {
         "settings": {"max_output_chars": 1000, "default_timeout_seconds": 30},
-        "default_workflow": "测试",
         "workflows": [
             {
                 "name": "测试",
@@ -696,7 +697,6 @@ async def test_panel(plugin: types.ModuleType, port: int) -> None:
     payload2["workflows"][0]["api_key"] = ""
     payload2["workflows"][0]["original_name"] = "测试"
     payload2["workflows"][0]["name"] = "测试改名"
-    payload2["default_workflow"] = "测试改名"
     main_mod.request.payload = payload2
     res = await instance.panel_save()
     check(res["_status"] == 200, "改名保存成功")
@@ -772,7 +772,6 @@ async def test_input_merge(plugin: types.ModuleType) -> None:
     instance.store.save(
         {
             "version": 1,
-            "default_workflow": "画像",
             "settings": {"max_output_chars": 4000, "default_timeout_seconds": 30},
             "workflows": [
                 {
@@ -819,6 +818,9 @@ async def test_input_merge(plugin: types.ModuleType) -> None:
     )
     check(out == "ok", f"工具调用成功：{out}")
     check(capture.calls[-1].get("role_id") == "9780324701301", "工具路径显式输入优先")
+
+    no_wf = await tool.call(tool_ctx, text="查询 123")
+    check("请先调用 dify_list_workflows" in str(no_wf), "工具必须指定工作流")
 
 
 async def main() -> None:

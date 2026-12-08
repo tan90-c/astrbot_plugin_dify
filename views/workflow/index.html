@@ -7,13 +7,14 @@
   <style>
     :root {
       --bg: #f5f6f8;
-      --card: #ffffff;
-      --card-2: #fafbfc;
+      --panel: #ffffff;
+      --panel-2: #fafbfc;
       --text: #171a1f;
       --muted: #6b7280;
       --border: #e3e6ea;
       --primary: #155eef;
       --primary-hover: #0d4fd8;
+      --primary-soft: #eaf0ff;
       --danger: #d92d20;
       --ok: #067647;
       --warn: #b54708;
@@ -22,97 +23,172 @@
     }
     html[data-theme="dark"] {
       --bg: #0f1115;
-      --card: #171a20;
-      --card-2: #1c2027;
+      --panel: #171a20;
+      --panel-2: #1c2027;
       --text: #e8eaee;
       --muted: #98a2b3;
       --border: #2a2f38;
       --primary: #5b8cff;
       --primary-hover: #7aa2ff;
+      --primary-soft: #1d2a4a;
       --danger: #ff6b5e;
       --ok: #4ade80;
       --warn: #fbbf24;
-      --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 10px 30px rgba(0, 0, 0, .25);
+      --shadow: 0 1px 2px rgba(0,0,0,.4), 0 10px 30px rgba(0,0,0,.25);
     }
     * { box-sizing: border-box; }
-    html, body { margin: 0; padding: 0; }
+    html, body { margin: 0; padding: 0; height: 100%; }
     body {
-      background: var(--bg);
-      color: var(--text);
+      background: var(--bg); color: var(--text);
       font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
       -webkit-font-smoothing: antialiased;
     }
-    .page { max-width: 1080px; margin: 0 auto; padding: 26px 20px 64px; }
+    button, input, select, textarea { font: inherit; }
+    button { cursor: pointer; }
 
-    .hero {
-      display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
-      padding: 4px 2px 20px;
+    .app {
+      display: grid;
+      grid-template-columns: 272px minmax(0, 1fr);
+      grid-template-rows: 58px minmax(0, 1fr);
+      grid-template-areas: "sidebar topbar" "sidebar main";
+      min-height: 100vh;
     }
-    .hero-left { display: flex; align-items: center; gap: 14px; min-width: 0; flex: 1; }
+
+    /* ---------------- sidebar ---------------- */
+    .sidebar {
+      grid-area: sidebar;
+      display: flex; flex-direction: column; gap: 12px;
+      padding: 18px 14px; border-right: 1px solid var(--border);
+      background: var(--panel); position: sticky; top: 0; height: 100vh; overflow: hidden;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; padding: 2px 4px 4px; }
     .logo {
-      width: 46px; height: 46px; border-radius: 12px; flex: 0 0 auto;
-      display: grid; place-items: center;
+      width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center;
       background: linear-gradient(135deg, #0033ff 0%, #7aa2ff 60%, #dbeafe 100%);
-      color: #fff; font-weight: 800; font-size: 22px;
-      box-shadow: 0 6px 18px rgba(21, 94, 239, .25);
+      color: #fff; font-weight: 800; font-size: 19px;
+      box-shadow: 0 6px 16px rgba(21, 94, 239, .22);
     }
-    h1 { margin: 0; font-size: 20px; letter-spacing: -.01em; }
-    .hero p { margin: 3px 0 0; color: var(--muted); font-size: 13px; }
-    .hero-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
-    .save-state { font-size: 12px; color: var(--muted); margin-right: 4px; white-space: nowrap; }
-    .save-state.dirty { color: var(--warn); }
+    .brand b { display: block; font-size: 14px; letter-spacing: -.01em; }
+    .brand small { color: var(--muted); font-size: 11px; }
+
+    .nav-home {
+      display: flex; align-items: center; gap: 9px; width: 100%;
+      border: 1px solid transparent; background: transparent; color: var(--text);
+      padding: 9px 10px; border-radius: 10px; text-align: left; font-size: 13px;
+    }
+    .nav-home:hover { background: var(--panel-2); border-color: var(--border); }
+    .nav-home.active { background: var(--primary-soft); color: var(--primary); font-weight: 600; }
+    .nav-home .home-ico { width: 20px; text-align: center; opacity: .9; }
+
+    .search input {
+      width: 100%; border: 1px solid var(--border); border-radius: 9px;
+      background: var(--panel-2); color: var(--text); padding: 8px 10px; font-size: 13px;
+      outline: none;
+    }
+    .search input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 15%, transparent); }
+
+    .filters { display: flex; gap: 5px; flex-wrap: wrap; }
+    .filter {
+      border: 1px solid var(--border); background: transparent; color: var(--muted);
+      border-radius: 999px; padding: 3px 8px; font-size: 11px; white-space: nowrap;
+    }
+    .filter .count { opacity: .65; margin-left: 2px; }
+    .filter.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+    .filter.active .count { opacity: .8; }
 
     .btn {
       appearance: none; border: 1px solid transparent; border-radius: 9px;
-      padding: 8px 13px; font-size: 13px; font-weight: 600; cursor: pointer;
-      background: var(--card); color: var(--text); transition: .15s ease;
-      white-space: nowrap;
+      padding: 8px 12px; font-size: 13px; font-weight: 600; background: var(--panel); color: var(--text);
+      white-space: nowrap; transition: .15s ease;
     }
     .btn:hover { border-color: var(--border); }
     .btn:disabled { opacity: .5; cursor: not-allowed; }
     .btn.primary { background: var(--primary); color: #fff; }
     .btn.primary:hover:not(:disabled) { background: var(--primary-hover); border-color: transparent; }
-    .btn.ghost { background: transparent; border-color: var(--border); color: var(--text); }
-    .btn.small { padding: 5px 10px; font-size: 12px; border-radius: 8px; }
-    .btn.danger-ghost { background: transparent; border-color: transparent; color: var(--danger); }
+    .btn.ghost { background: transparent; border-color: var(--border); }
+    .btn.small { padding: 5px 9px; font-size: 12px; border-radius: 8px; }
+    .btn.block { width: 100%; }
+    .btn.danger-ghost { background: transparent; color: var(--danger); border-color: transparent; }
     .btn.danger-ghost:hover { border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
 
-    .panel {
-      background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
-      box-shadow: var(--shadow); padding: 18px; margin-bottom: 22px;
+    .wf-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; margin: 0 -4px; padding: 0 4px 8px; }
+    .wf-item {
+      display: flex; align-items: center; gap: 9px; width: 100%;
+      border: 1px solid transparent; background: transparent; color: var(--text);
+      border-radius: 10px; padding: 8px 9px; text-align: left; min-width: 0;
     }
-    .panel-title { font-weight: 700; font-size: 14px; margin-bottom: 12px; }
-    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-    @media (max-width: 760px) { .grid-3 { grid-template-columns: 1fr; } }
+    .wf-item:hover { background: var(--panel-2); border-color: var(--border); }
+    .wf-item.active { background: var(--primary-soft); border-color: color-mix(in srgb, var(--primary) 25%, transparent); }
+    .dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; background: var(--muted); }
+    .dot.ok { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 14%, transparent); }
+    .dot.warn { background: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 14%, transparent); }
+    .dot.off { background: var(--muted); }
+    .wf-meta { min-width: 0; flex: 1; }
+    .wf-name { display: block; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .wf-desc { display: block; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .list-empty { color: var(--muted); font-size: 12px; text-align: center; padding: 18px 8px; }
+    .sidebar-foot { border-top: 1px solid var(--border); padding-top: 10px; color: var(--muted); font-size: 11px; }
+
+    /* ---------------- main ---------------- */
+    .main { min-width: 0; display: flex; flex-direction: column; }
+    .topbar {
+      grid-area: topbar;
+      height: 58px; flex: 0 0 auto; display: flex; align-items: center; gap: 12px;
+      padding: 0 22px; border-bottom: 1px solid var(--border); background: var(--panel);
+      position: sticky; top: 0; z-index: 10;
+    }
+    .crumb { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .crumb b { color: var(--text); font-weight: 600; }
+    .top-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+    .save-state { font-size: 12px; color: var(--muted); white-space: nowrap; }
+    .save-state.dirty { color: var(--warn); }
+
+    .main { grid-area: main; }
+    .content { padding: 22px; max-width: 1000px; width: 100%; margin: 0 auto; }
+    .page-head { margin: 2px 2px 18px; }
+    .page-head h1 { margin: 0; font-size: 21px; letter-spacing: -.01em; }
+    .page-head p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+
+    .panel {
+      background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+      box-shadow: var(--shadow); padding: 16px; margin-bottom: 16px;
+    }
+    .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+    .panel-head h2 { margin: 0; font-size: 14px; }
+    .panel-head .muted { color: var(--muted); font-size: 12px; }
+
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    @media (max-width: 760px) { .grid-2 { grid-template-columns: 1fr; } }
 
     label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted); min-width: 0; }
     input, select, textarea {
       width: 100%; border: 1px solid var(--border); border-radius: 8px;
-      background: var(--card-2); color: var(--text);
-      padding: 8px 10px; font: inherit; font-size: 13px; outline: none;
+      background: var(--panel-2); color: var(--text); padding: 8px 10px; font-size: 13px; outline: none;
     }
     input:focus, select:focus, textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 15%, transparent); }
     input::placeholder, textarea::placeholder { color: var(--muted); opacity: .75; }
+    .invalid { border-color: var(--danger) !important; }
     textarea { resize: vertical; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
 
-    .list-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin: 2px 2px 12px; }
-    .list-head h2 { margin: 0; font-size: 15px; }
-    .muted { color: var(--muted); font-size: 12px; }
+    .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 4px 0 10px; }
+    .stat { background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+    .stat b { display: block; font-size: 20px; line-height: 1.2; }
+    .stat span { color: var(--muted); font-size: 11px; }
+    .stat.warn b { color: var(--warn); }
+    .stat.ok b { color: var(--ok); }
+    @media (max-width: 760px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .hint { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
 
-    .workflow-list { display: flex; flex-direction: column; gap: 14px; }
-    .card {
-      background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
-      box-shadow: var(--shadow); overflow: hidden;
+    /* ---------------- editor ---------------- */
+    .editor-head {
+      display: flex; align-items: center; gap: 10px; margin: 0 2px 14px;
     }
-    .card-head {
-      display: flex; align-items: center; gap: 10px; padding: 12px 14px;
-      border-bottom: 1px solid var(--border); background: var(--card);
+    .name-wrap { display: flex; align-items: center; gap: 8px; flex: 1 1 420px; min-width: 0; }
+    .editor-name {
+      flex: 0 1 420px; min-width: 140px; font-weight: 700; font-size: 18px;
+      border-color: transparent; background: transparent; padding: 4px 6px;
     }
-    .card-head .name {
-      flex: 1 1 220px; min-width: 160px; font-weight: 700; font-size: 14px;
-      border-color: transparent; background: transparent; padding: 5px 7px;
-    }
-    .card-head .name:hover { border-color: var(--border); }
+    .editor-name:hover, .editor-name:focus { border-color: var(--border); background: var(--panel); }
     .chip {
       font-size: 11px; padding: 3px 8px; border-radius: 999px; white-space: nowrap;
       background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--ok);
@@ -121,52 +197,38 @@
     .chip.off { background: color-mix(in srgb, var(--muted) 14%, transparent); color: var(--muted); }
     .spacer { flex: 1; }
 
-    .switch { position: relative; width: 36px; height: 21px; flex: 0 0 auto; cursor: pointer; }
+    .switch { position: relative; width: 38px; height: 22px; flex: 0 0 auto; cursor: pointer; }
     .switch input { position: absolute; opacity: 0; width: 0; height: 0; }
-    .switch span {
-      position: absolute; inset: 0; border-radius: 999px; background: var(--border); transition: .18s;
-    }
+    .switch span { position: absolute; inset: 0; border-radius: 999px; background: var(--border); transition: .18s; }
     .switch span::after {
-      content: ""; position: absolute; width: 15px; height: 15px; border-radius: 50%;
+      content: ""; position: absolute; width: 16px; height: 16px; border-radius: 50%;
       top: 3px; left: 3px; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: .18s;
     }
     .switch input:checked + span { background: var(--primary); }
-    .switch input:checked + span::after { transform: translateX(15px); }
+    .switch input:checked + span::after { transform: translateX(16px); }
 
-    .card-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 14px; }
-    .card-body .span-2 { grid-column: 1 / -1; }
-    @media (max-width: 760px) { .card-body { grid-template-columns: 1fr; } .card-body .span-2 { grid-column: auto; } }
+    .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .field-grid .span-2 { grid-column: 1 / -1; }
+    @media (max-width: 760px) { .field-grid { grid-template-columns: 1fr; } .field-grid .span-2 { grid-column: auto; } }
     .link {
       align-self: end; justify-self: start; border: 0; background: transparent; color: var(--primary);
-      font: inherit; font-size: 12px; cursor: pointer; padding: 8px 0;
+      font-size: 12px; padding: 8px 0; cursor: pointer;
     }
-    .card-advanced {
-      display: grid; grid-template-columns: 1fr; gap: 12px;
-      padding: 0 14px 14px; border-top: 1px dashed var(--border); margin-top: -4px; padding-top: 14px;
-    }
-    .card-advanced[hidden] { display: none; }
-    .card-test {
-      display: flex; align-items: center; gap: 10px;
-      padding: 11px 14px; border-top: 1px solid var(--border); background: var(--card-2);
-    }
-    .card-test input { flex: 1; }
+    .advanced { display: grid; grid-template-columns: 1fr; gap: 12px; margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--border); }
+    .advanced[hidden] { display: none; }
+
+    .test-row { display: flex; gap: 10px; align-items: center; }
+    .test-row input { flex: 1; }
     .test-meta { font-size: 11px; color: var(--muted); white-space: nowrap; }
     .test-result {
-      margin: 0; padding: 12px 14px; max-height: 260px; overflow: auto;
-      border-top: 1px solid var(--border); background: color-mix(in srgb, var(--card-2) 70%, transparent);
+      margin: 12px 0 0; padding: 12px; max-height: 280px; overflow: auto;
+      border: 1px solid var(--border); border-radius: 9px; background: var(--panel-2);
       font: 12px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; word-break: break-word;
     }
     .test-result[hidden] { display: none; }
-    .test-result.error { color: var(--danger); }
-    .card.disabled { opacity: .72; }
-    .invalid { border-color: var(--danger) !important; }
+    .test-result.error { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
 
-    .empty {
-      text-align: center; padding: 54px 20px; border: 1px dashed var(--border); border-radius: var(--radius);
-      background: var(--card);
-    }
-    .empty h3 { margin: 0 0 6px; font-size: 16px; }
-    .empty p { margin: 0 0 18px; color: var(--muted); font-size: 13px; }
+    .empty-home { text-align: center; padding: 26px 16px 10px; color: var(--muted); font-size: 13px; }
 
     #toast {
       position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 12px);
@@ -178,12 +240,12 @@
     #toast.error { background: var(--danger); }
 
     #modal-mask {
-      position: fixed; inset: 0; background: rgba(10, 12, 16, .52);
+      position: fixed; inset: 0; background: rgba(10,12,16,.52);
       display: none; align-items: center; justify-content: center; z-index: 60; padding: 20px;
     }
     #modal-mask.show { display: flex; }
     #modal {
-      width: min(420px, 100%); background: var(--card); border-radius: 14px;
+      width: min(420px, 100%); background: var(--panel); border-radius: 14px;
       padding: 20px; box-shadow: 0 20px 60px rgba(0,0,0,.3); border: 1px solid var(--border);
     }
     #modal h3 { margin: 0 0 8px; font-size: 15px; }
@@ -192,120 +254,182 @@
 
     .page-error { padding: 40px 0; text-align: center; color: var(--muted); }
     .page-error button { margin-top: 12px; }
+
+    @media (max-width: 860px) {
+      .app {
+        grid-template-columns: 1fr;
+        grid-template-rows: 58px auto minmax(0, 1fr);
+        grid-template-areas: "topbar" "sidebar" "main";
+      }
+      .sidebar { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--border); }
+      .brand { display: none; }
+      .sidebar { padding: 12px 14px; gap: 9px; }
+      .wf-list {
+        flex-direction: row; overflow-x: auto; overflow-y: hidden;
+        max-height: none; padding-bottom: 3px; gap: 6px;
+      }
+      .wf-item { flex: 0 0 auto; width: auto; max-width: 240px; padding: 7px 9px; }
+      .wf-desc { display: none; }
+      .sidebar-foot { display: none; }
+      .filters { flex-wrap: nowrap; overflow-x: auto; }
+      .content { padding: 18px 14px; }
+      .topbar { position: sticky; top: 0; }
+    }
   </style>
 </head>
 <body>
-  <div class="page">
-    <header class="hero">
-      <div class="hero-left">
-        <div class="logo">D</div>
-        <div>
-          <h1>Dify 工作流</h1>
-          <p>在面板里接入 Dify 应用；聊天中用 <code>/dify</code> 或让大模型自动调用。</p>
-        </div>
-      </div>
-      <div class="hero-actions">
+  <div class="app">
+    <header class="topbar">
+      <div class="crumb"><span>Dify 工作流</span> <span>/</span> <b id="crumb-current">首页</b></div>
+      <div class="top-actions">
         <span id="save-state" class="save-state">已保存</span>
         <button id="btn-refresh" class="btn ghost" type="button">刷新</button>
-        <button id="btn-save" class="btn primary" type="button" disabled>保存全部</button>
+        <button id="btn-save" class="btn primary" type="button" disabled>保存</button>
       </div>
     </header>
 
-    <section class="panel">
-      <div class="panel-title">全局设置</div>
-      <div class="grid-3">
-        <label>默认工作流
-          <select id="default-workflow"><option value="">第一个工作流</option></select>
-        </label>
-        <label>默认超时（秒）
-          <input id="default-timeout" type="number" min="10" max="86400" step="1" />
-        </label>
-        <label>回复最大字符数
-          <input id="max-output-chars" type="number" min="0" max="200000" step="100" />
-        </label>
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="logo">D</div>
+        <div><b>Dify 工作流</b><small>AstrBot 插件</small></div>
       </div>
-    </section>
 
-    <div class="list-head">
-      <div>
-        <h2>工作流</h2>
-        <span id="workflow-count" class="muted">0 个</span>
+      <button id="nav-home" class="nav-home active" type="button">
+        <span class="home-ico">▦</span>
+        <span>首页 · 概览</span>
+      </button>
+
+      <div class="search">
+        <input id="search" type="search" placeholder="搜索工作流…" autocomplete="off" />
       </div>
-      <button id="btn-add" class="btn primary" type="button">＋ 添加工作流</button>
-    </div>
 
-    <div id="workflow-list" class="workflow-list"></div>
+      <div id="filters" class="filters">
+        <button class="filter active" data-filter="all" type="button">全部<span class="count" data-count="all">0</span></button>
+        <button class="filter" data-filter="enabled" type="button">启用<span class="count" data-count="enabled">0</span></button>
+        <button class="filter" data-filter="disabled" type="button">停用<span class="count" data-count="disabled">0</span></button>
+        <button class="filter" data-filter="missing" type="button">缺 Key<span class="count" data-count="missing">0</span></button>
+      </div>
 
-    <div id="empty-state" class="empty" hidden>
-      <h3>还没有接入工作流</h3>
-      <p>在 Dify 应用的「访问 API」里拿到 API Key，然后添加进来。</p>
-      <button id="empty-add" class="btn primary" type="button">添加第一个工作流</button>
-    </div>
+      <button id="btn-add" class="btn primary block" type="button">＋ 添加工作流</button>
 
-    <div id="page-error" class="page-error" hidden>
-      <div id="page-error-text">加载失败</div>
-      <button id="btn-retry" class="btn ghost" type="button">重试</button>
-    </div>
+      <nav id="wf-list" class="wf-list" aria-label="工作流列表"></nav>
+
+      <div class="sidebar-foot" id="sidebar-foot">共 0 个 · 已启用 0 个</div>
+    </aside>
+
+    <main class="main">
+      <div class="content">
+        <section id="home-view">
+          <div class="page-head">
+            <h1>首页</h1>
+            <p>全局配置与工作流接入；添加后从左侧列表筛选和修改。</p>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><h2>全局设置</h2></div>
+            <div class="grid-2">
+              <label>默认超时（秒）
+                <input id="default-timeout" type="number" min="10" max="86400" step="1" />
+              </label>
+              <label>回复最大字符数
+                <input id="max-output-chars" type="number" min="0" max="200000" step="100" />
+              </label>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>工作流概览</h2>
+              <button id="home-add" class="btn primary" type="button">＋ 添加工作流</button>
+            </div>
+            <div class="stats">
+              <div class="stat"><b id="stat-total">0</b><span>工作流总数</span></div>
+              <div class="stat ok"><b id="stat-enabled">0</b><span>已启用</span></div>
+              <div class="stat"><b id="stat-disabled">0</b><span>已停用</span></div>
+              <div class="stat warn"><b id="stat-missing">0</b><span>缺少 Key</span></div>
+            </div>
+            <p class="hint">所有工作流都由 LLM 按名称选择调用；左侧列表支持搜索和状态筛选，点选后在这里编辑并保存。</p>
+          </div>
+        </section>
+
+        <section id="editor-view" hidden></section>
+
+        <div id="page-error" class="page-error" hidden>
+          <div id="page-error-text">加载失败</div>
+          <button id="btn-retry" class="btn ghost" type="button">重试</button>
+        </div>
+      </div>
+    </main>
   </div>
 
-  <template id="card-tpl">
-    <article class="card">
-      <div class="card-head">
+  <template id="editor-tpl">
+    <div class="editor">
+      <div class="editor-head">
         <label class="switch" title="启用/停用">
           <input type="checkbox" data-field="enabled" />
           <span></span>
         </label>
-        <input class="name" data-field="name" placeholder="工作流名称" maxlength="64" />
-        <span class="chip" data-role="status"></span>
+        <div class="name-wrap">
+          <input class="editor-name" data-field="name" placeholder="工作流名称" maxlength="64" />
+          <span class="chip" data-role="status"></span>
+        </div>
         <div class="spacer"></div>
-        <button class="btn small ghost" type="button" data-action="test">测试</button>
         <button class="btn small danger-ghost" type="button" data-action="delete">删除</button>
       </div>
 
-      <div class="card-body">
-        <label class="span-2">说明
-          <input data-field="description" placeholder="给大模型看的用途说明，例如：输入角色 ID 查询角色信息" maxlength="500" />
-        </label>
-        <label class="span-2">Dify 地址
-          <input data-field="base_url" placeholder="http://127.0.0.1:5001 或 https://api.dify.ai" />
-        </label>
-        <label>API Key
-          <input data-field="api_key" type="password" autocomplete="new-password" placeholder="app-..." />
-        </label>
-        <label>输入变量
-          <input data-field="input_key" placeholder="query" maxlength="64" />
-        </label>
-        <label>输出变量
-          <input data-field="output_key" placeholder="result" maxlength="64" />
-        </label>
-        <label>响应模式
-          <select data-field="response_mode">
-            <option value="auto">auto（推荐）</option>
-            <option value="streaming">streaming</option>
-            <option value="blocking">blocking</option>
-          </select>
-        </label>
-        <label>超时（秒）
-          <input data-field="timeout_seconds" type="number" min="0" max="86400" step="1" placeholder="0 = 用默认值" />
-        </label>
-        <button class="link" type="button" data-action="toggle-advanced">高级选项</button>
+      <div class="panel">
+        <div class="panel-head"><h2>基础配置</h2></div>
+        <div class="field-grid">
+          <label class="span-2">说明
+            <input data-field="description" placeholder="给大模型看的用途说明，例如：输入角色 ID 查询角色信息" maxlength="500" />
+          </label>
+          <label class="span-2">Dify 地址
+            <input data-field="base_url" placeholder="http://127.0.0.1:5001 或 https://api.dify.ai" />
+          </label>
+          <label>API Key
+            <input data-field="api_key" type="password" autocomplete="new-password" placeholder="app-..." />
+          </label>
+          <label>输入变量
+            <input data-field="input_key" placeholder="query" maxlength="64" />
+          </label>
+          <label>输出变量
+            <input data-field="output_key" placeholder="result" maxlength="64" />
+          </label>
+          <label>响应模式
+            <select data-field="response_mode">
+              <option value="auto">auto（推荐）</option>
+              <option value="streaming">streaming</option>
+              <option value="blocking">blocking</option>
+            </select>
+          </label>
+          <label>超时（秒）
+            <input data-field="timeout_seconds" type="number" min="0" max="86400" step="1" placeholder="0 = 用默认值" />
+          </label>
+          <button class="link" type="button" data-action="toggle-advanced">高级选项</button>
+        </div>
+        <div class="advanced" data-role="advanced" hidden>
+          <label>完整运行地址（可选，优先级最高）
+            <input data-field="run_url" placeholder="https://example.com/v1/workflows/run" />
+          </label>
+          <label>固定输入（JSON 对象）
+            <textarea data-field="extra_inputs" rows="4" placeholder='{"pid": "nsh"}'></textarea>
+          </label>
+        </div>
       </div>
 
-      <div class="card-advanced" data-role="advanced" hidden>
-        <label>完整运行地址（可选，优先级最高）
-          <input data-field="run_url" placeholder="https://example.com/v1/workflows/run" />
-        </label>
-        <label>固定输入（JSON 对象）
-          <textarea data-field="extra_inputs" rows="3" placeholder='{"server": "1"}'></textarea>
-        </label>
+      <div class="panel">
+        <div class="panel-head">
+          <h2>测试</h2>
+          <span class="muted">会真实执行一次工作流</span>
+        </div>
+        <div class="test-row">
+          <input data-field="test_text" placeholder="测试输入，例如角色 ID 9780324701301" />
+          <button class="btn primary" type="button" data-action="run-test">运行测试</button>
+        </div>
+        <div class="test-meta" data-role="test-meta" style="margin-top:8px"></div>
+        <pre class="test-result" data-role="result" hidden></pre>
       </div>
-
-      <div class="card-test">
-        <input data-field="test_text" placeholder="测试输入，默认「你好」" />
-        <span class="test-meta" data-role="test-meta"></span>
-      </div>
-      <pre class="test-result" data-role="result" hidden></pre>
-    </article>
+    </div>
   </template>
 
   <div id="toast"></div>

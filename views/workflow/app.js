@@ -2,17 +2,25 @@ const bridge = window.AstrBotPluginView || window.AstrBotPluginPage;
 
 const $ = (id) => document.getElementById(id);
 const els = {
-  list: $("workflow-list"),
-  empty: $("empty-state"),
-  count: $("workflow-count"),
+  navHome: $("nav-home"),
+  search: $("search"),
+  filters: $("filters"),
+  wfList: $("wf-list"),
+  sidebarFoot: $("sidebar-foot"),
   add: $("btn-add"),
-  emptyAdd: $("empty-add"),
+  homeAdd: $("home-add"),
   save: $("btn-save"),
   refresh: $("btn-refresh"),
   saveState: $("save-state"),
-  defaultWorkflow: $("default-workflow"),
+  crumbCurrent: $("crumb-current"),
   defaultTimeout: $("default-timeout"),
   maxChars: $("max-output-chars"),
+  statTotal: $("stat-total"),
+  statEnabled: $("stat-enabled"),
+  statDisabled: $("stat-disabled"),
+  statMissing: $("stat-missing"),
+  homeView: $("home-view"),
+  editorView: $("editor-view"),
   pageError: $("page-error"),
   pageErrorText: $("page-error-text"),
   retry: $("btn-retry"),
@@ -22,13 +30,15 @@ const els = {
   modalMessage: $("modal-message"),
   modalOk: $("modal-ok"),
   modalCancel: $("modal-cancel"),
-  tpl: $("card-tpl"),
+  tpl: $("editor-tpl"),
 };
 
 const state = {
   settings: { max_output_chars: 4000, default_timeout_seconds: 600 },
-  default_workflow: "",
   workflows: [],
+  selectedId: null,
+  query: "",
+  filter: "all",
 };
 
 let dirty = false;
@@ -111,9 +121,10 @@ function parseExtra(raw) {
 }
 
 function normalizeItem(raw) {
-  const extra = raw && typeof raw.extra_inputs === "object" && !Array.isArray(raw.extra_inputs)
-    ? raw.extra_inputs
-    : {};
+  const extra =
+    raw && typeof raw.extra_inputs === "object" && !Array.isArray(raw.extra_inputs)
+      ? raw.extra_inputs
+      : {};
   const hasExtra = extra && Object.keys(extra).length > 0;
   return {
     _id: uid(),
@@ -136,6 +147,10 @@ function normalizeItem(raw) {
   };
 }
 
+function hasKey(item) {
+  return Boolean(item.has_api_key || item.api_key);
+}
+
 function setDirty(value) {
   dirty = Boolean(value);
   els.saveState.textContent = dirty ? "有未保存修改" : "已保存";
@@ -143,44 +158,112 @@ function setDirty(value) {
   els.save.disabled = saving || !dirty;
 }
 
-function renderDefaultOptions() {
-  const current = state.default_workflow || els.defaultWorkflow.value || "";
-  const names = state.workflows.map((w) => w.name.trim()).filter(Boolean);
-  els.defaultWorkflow.replaceChildren();
-  const auto = document.createElement("option");
-  auto.value = "";
-  auto.textContent = "第一个工作流";
-  els.defaultWorkflow.appendChild(auto);
-  for (const name of names) {
-    const opt = document.createElement("option");
-    opt.value = name;
-    opt.textContent = name;
-    els.defaultWorkflow.appendChild(opt);
-  }
-  els.defaultWorkflow.value = names.includes(current) ? current : "";
+function selectedItem() {
+  return state.workflows.find((w) => w._id === state.selectedId) || null;
 }
 
-function render() {
+function counts() {
+  const total = state.workflows.length;
+  let enabled = 0;
+  let disabled = 0;
+  let missing = 0;
+  for (const item of state.workflows) {
+    if (item.enabled) enabled += 1;
+    else disabled += 1;
+    if (item.enabled && !hasKey(item)) missing += 1;
+  }
+  return { all: total, enabled, disabled, missing };
+}
+
+function filteredWorkflows() {
+  const q = state.query.trim().toLowerCase();
+  return state.workflows.filter((item) => {
+    if (state.filter === "enabled" && !item.enabled) return false;
+    if (state.filter === "disabled" && item.enabled) return false;
+    if (state.filter === "missing" && !(item.enabled && !hasKey(item))) return false;
+    if (!q) return true;
+    return (
+      item.name.toLowerCase().includes(q) ||
+      item.description.toLowerCase().includes(q)
+    );
+  });
+}
+
+function renderSidebar() {
+  const c = counts();
+  for (const el of document.querySelectorAll("[data-count]")) {
+    const key = el.dataset.count;
+    el.textContent = String(c[key] ?? 0);
+  }
+  for (const btn of els.filters.querySelectorAll(".filter")) {
+    btn.classList.toggle("active", btn.dataset.filter === state.filter);
+  }
+  els.sidebarFoot.textContent = `共 ${c.all} 个 · 已启用 ${c.enabled} 个`;
+  els.navHome.classList.toggle("active", state.selectedId === null);
+
+  const items = filteredWorkflows();
+  els.wfList.replaceChildren();
+  if (!items.length) {
+    const empty = document.createElement("div");
+    empty.className = "list-empty";
+    empty.textContent = state.workflows.length ? "没有匹配的工作流" : "还没有工作流，点上方添加";
+    els.wfList.appendChild(empty);
+    return;
+  }
+
+  for (const item of items) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "wf-item";
+    btn.dataset.id = item._id;
+    if (item._id === state.selectedId) btn.classList.add("active");
+
+    const dot = document.createElement("span");
+    dot.className = "dot " + (!item.enabled ? "off" : hasKey(item) ? "ok" : "warn");
+
+    const meta = document.createElement("span");
+    meta.className = "wf-meta";
+    const name = document.createElement("span");
+    name.className = "wf-name";
+    name.textContent = item.name || "未命名";
+    const desc = document.createElement("span");
+    desc.className = "wf-desc";
+    desc.textContent = item.description || (item.enabled ? "已启用" : "已停用");
+    meta.append(name, desc);
+
+    btn.append(dot, meta);
+    btn.addEventListener("click", () => selectItem(item._id));
+    els.wfList.appendChild(btn);
+  }
+}
+
+function renderHome() {
   els.defaultTimeout.value = state.settings.default_timeout_seconds ?? 600;
   els.maxChars.value = state.settings.max_output_chars ?? 4000;
-  renderDefaultOptions();
-
-  els.list.replaceChildren();
-  const hasItems = state.workflows.length > 0;
-  els.empty.hidden = hasItems;
-  els.list.hidden = !hasItems;
-  els.count.textContent = `${state.workflows.length} 个`;
-
-  for (const item of state.workflows) {
-    els.list.appendChild(renderCard(item));
-  }
+  const c = counts();
+  els.statTotal.textContent = String(c.all);
+  els.statEnabled.textContent = String(c.enabled);
+  els.statDisabled.textContent = String(c.disabled);
+  els.statMissing.textContent = String(c.missing);
 }
 
-function renderCard(item) {
-  const node = els.tpl.content.firstElementChild.cloneNode(true);
-  node.dataset.id = item._id;
+function renderEditor() {
+  const item = selectedItem();
+  if (!item) {
+    els.editorView.hidden = true;
+    els.editorView.replaceChildren();
+    els.homeView.hidden = false;
+    els.crumbCurrent.textContent = "首页";
+    return;
+  }
 
+  els.homeView.hidden = true;
+  els.editorView.hidden = false;
+  els.crumbCurrent.textContent = item.name || "未命名";
+
+  const node = els.tpl.content.firstElementChild.cloneNode(true);
   const field = (name) => node.querySelector(`[data-field="${name}"]`);
+
   field("enabled").checked = item.enabled;
   field("name").value = item.name;
   field("description").value = item.description;
@@ -206,19 +289,18 @@ function renderCard(item) {
   advanced.hidden = !expanded.has(item._id);
   toggle.textContent = advanced.hidden ? "高级选项" : "收起高级选项";
 
-  node.classList.toggle("disabled", !item.enabled);
   updateChip(node, item);
-  bindCard(node, item);
-  return node;
+  els.editorView.replaceChildren(node);
 }
 
 function updateChip(node, item) {
   const chip = node.querySelector('[data-role="status"]');
+  if (!chip) return;
   chip.classList.remove("warn", "off");
   if (!item.enabled) {
     chip.textContent = "已停用";
     chip.classList.add("off");
-  } else if (item.has_api_key || item.api_key) {
+  } else if (hasKey(item)) {
     chip.textContent = "已配置";
   } else {
     chip.textContent = "缺少 Key";
@@ -226,8 +308,24 @@ function updateChip(node, item) {
   }
 }
 
-function syncCard(node, item) {
-  node.querySelectorAll("[data-field]").forEach((el) => {
+function render() {
+  renderSidebar();
+  renderHome();
+  renderEditor();
+}
+
+function selectItem(id) {
+  if (state.selectedId === id) return;
+  syncEditor();
+  state.selectedId = id;
+  render();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function syncEditor() {
+  const item = selectedItem();
+  if (!item) return;
+  for (const el of els.editorView.querySelectorAll("[data-field]")) {
     const name = el.dataset.field;
     if (name === "enabled") item.enabled = el.checked;
     else if (name === "api_key") item.api_key = el.value.trim();
@@ -235,102 +333,18 @@ function syncCard(node, item) {
     else if (name === "test_text") item._testText = el.value;
     else if (name === "timeout_seconds") item.timeout_seconds = Number(el.value || 0);
     else item[name] = el.value;
-  });
+  }
 }
 
-function bindCard(node, item) {
-  const field = (name) => node.querySelector(`[data-field="${name}"]`);
-
-  node.addEventListener("input", (ev) => {
-    const target = ev.target;
-    const name = target?.dataset?.field;
-    if (!name) return;
-    if (name === "enabled") {
-      item.enabled = target.checked;
-      node.classList.toggle("disabled", !item.enabled);
-      updateChip(node, item);
-    } else if (name === "api_key") {
-      item.api_key = target.value.trim();
-      if (item.api_key) item.has_api_key = true;
-      updateChip(node, item);
-    } else if (name === "extra_inputs") {
-      item._extraRaw = target.value;
-      const parsed = parseExtra(target.value);
-      target.classList.toggle("invalid", !parsed.ok);
-    } else if (name === "timeout_seconds") {
-      item.timeout_seconds = Number(target.value || 0);
-    } else if (name === "test_text") {
-      item._testText = target.value;
-      return;
-    } else {
-      item[name] = target.value;
-    }
-    setDirty(true);
-  });
-
-  field("name").addEventListener("change", () => {
-    renderDefaultOptions();
-    setDirty(true);
-  });
-
-  node.querySelector('[data-action="toggle-advanced"]').addEventListener("click", (ev) => {
-    const advanced = node.querySelector('[data-role="advanced"]');
-    const button = ev.currentTarget;
-    advanced.hidden = !advanced.hidden;
-    if (advanced.hidden) expanded.delete(item._id);
-    else expanded.add(item._id);
-    button.textContent = advanced.hidden ? "高级选项" : "收起高级选项";
-  });
-
-  node.querySelector('[data-action="delete"]').addEventListener("click", async () => {
-    const ok = await askConfirm(`删除工作流「${item.name || "未命名"}」？保存后生效。`, "删除工作流");
-    if (!ok) return;
-    state.workflows = state.workflows.filter((w) => w !== item);
-    expanded.delete(item._id);
-    setDirty(true);
-    render();
-  });
-
-  node.querySelector('[data-action="test"]').addEventListener("click", async (ev) => {
-    syncCard(node, item);
-    const button = ev.currentTarget;
-    const resultBox = node.querySelector('[data-role="result"]');
-    const meta = node.querySelector('[data-role="test-meta"]');
-
-    let wf;
-    try {
-      wf = buildWorkflowPayload(item);
-    } catch (err) {
-      toast(errText(err), true);
-      return;
-    }
-
-    button.disabled = true;
-    button.textContent = "测试中…";
-    resultBox.hidden = false;
-    resultBox.classList.remove("error");
-    resultBox.textContent = "正在执行工作流…";
-    meta.textContent = "";
-    try {
-      const result = await bridge.apiPost("panel/test", {
-        workflow: wf,
-        test_text: (item._testText || "").trim() || "你好",
-      });
-      if (result && result.ok) {
-        resultBox.textContent = result.output || "（工作流没有返回内容）";
-        meta.textContent = `${result.mode || "sync"} · ${result.elapsed ?? 0}s`;
-      } else {
-        resultBox.classList.add("error");
-        resultBox.textContent = `失败：${(result && result.error) || "未知错误"}`;
-      }
-    } catch (err) {
-      resultBox.classList.add("error");
-      resultBox.textContent = `失败：${errText(err)}`;
-    } finally {
-      button.disabled = false;
-      button.textContent = "测试";
-    }
-  });
+function syncGlobals() {
+  state.settings.max_output_chars = Math.max(
+    0,
+    Math.min(200000, Number(els.maxChars.value || 0))
+  );
+  state.settings.default_timeout_seconds = Math.max(
+    10,
+    Math.min(86400, Number(els.defaultTimeout.value || 600))
+  );
 }
 
 function buildWorkflowPayload(item) {
@@ -358,29 +372,24 @@ function buildWorkflowPayload(item) {
 }
 
 function collectAll() {
+  syncEditor();
+  syncGlobals();
   const workflows = [];
   const names = new Set();
   for (const item of state.workflows) {
-    const node = els.list.querySelector(`[data-id="${item._id}"]`);
-    if (node) syncCard(node, item);
     const wf = buildWorkflowPayload(item);
     if (names.has(wf.name)) throw new Error(`工作流名称重复：${wf.name}`);
     names.add(wf.name);
     workflows.push(wf);
   }
-
-  const settings = {
-    max_output_chars: Math.max(0, Math.min(200000, Number(els.maxChars.value || 0))),
-    default_timeout_seconds: Math.max(10, Math.min(86400, Number(els.defaultTimeout.value || 600))),
+  return {
+    settings: { ...state.settings },
+    workflows,
   };
-  const defaultWorkflow = els.defaultWorkflow.value || "";
-  if (defaultWorkflow && !names.has(defaultWorkflow)) {
-    throw new Error("默认工作流不存在，请重新选择");
-  }
-  return { settings, default_workflow: defaultWorkflow, workflows };
 }
 
 async function load() {
+  const currentName = selectedItem()?.name || "";
   els.pageError.hidden = true;
   try {
     const data = await bridge.apiGet("panel");
@@ -389,19 +398,11 @@ async function load() {
       { max_output_chars: 4000, default_timeout_seconds: 600 },
       data.settings || {}
     );
-    state.default_workflow = String(data.default_workflow || "");
-    const openNames = new Set();
-    for (const item of state.workflows) {
-      const node = els.list.querySelector(`[data-id="${item._id}"]`);
-      if (node) {
-        const adv = node.querySelector('[data-role="advanced"]');
-        if (adv && !adv.hidden) openNames.add((item.name || "").trim());
-      }
-    }
     state.workflows = (Array.isArray(data.workflows) ? data.workflows : []).map(normalizeItem);
     expanded = new Set();
-    for (const item of state.workflows) {
-      if (openNames.has(item.name.trim())) expanded.add(item._id);
+    if (currentName) {
+      const found = state.workflows.find((w) => w.name === currentName);
+      state.selectedId = found ? found._id : null;
     }
     render();
     setDirty(false);
@@ -432,7 +433,7 @@ async function save() {
     toast(`保存失败：${errText(err)}`, true);
   } finally {
     saving = false;
-    els.save.textContent = "保存全部";
+    els.save.textContent = "保存";
     els.save.disabled = !dirty;
   }
 }
@@ -455,6 +456,7 @@ function uniqueName() {
 }
 
 function addWorkflow() {
+  syncEditor();
   const item = normalizeItem({
     name: uniqueName(),
     input_key: "query",
@@ -463,30 +465,182 @@ function addWorkflow() {
     enabled: true,
   });
   state.workflows.push(item);
+  state.selectedId = item._id;
+  state.query = "";
+  state.filter = "all";
+  els.search.value = "";
   expanded.add(item._id);
   setDirty(true);
   render();
-  const node = els.list.querySelector(`[data-id="${item._id}"]`);
-  if (node) {
-    node.scrollIntoView({ behavior: "smooth", block: "center" });
-    const nameInput = node.querySelector('[data-field="name"]');
-    if (nameInput) {
-      nameInput.focus();
-      nameInput.select();
+  const nameInput = els.editorView.querySelector('[data-field="name"]');
+  if (nameInput) {
+    nameInput.focus();
+    nameInput.select();
+  }
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+async function deleteSelected() {
+  const item = selectedItem();
+  if (!item) return;
+  const ok = await askConfirm(
+    `删除工作流「${item.name || "未命名"}」？保存后生效。`,
+    "删除工作流"
+  );
+  if (!ok) return;
+  const index = state.workflows.indexOf(item);
+  state.workflows = state.workflows.filter((w) => w !== item);
+  expanded.delete(item._id);
+  const next = state.workflows[Math.min(index, state.workflows.length - 1)];
+  state.selectedId = next ? next._id : null;
+  setDirty(true);
+  render();
+}
+
+async function testSelected() {
+  const item = selectedItem();
+  if (!item) return;
+  syncEditor();
+  const button = els.editorView.querySelector('[data-action="run-test"]');
+  const resultBox = els.editorView.querySelector('[data-role="result"]');
+  const meta = els.editorView.querySelector('[data-role="test-meta"]');
+
+  let wf;
+  try {
+    wf = buildWorkflowPayload(item);
+  } catch (err) {
+    toast(errText(err), true);
+    return;
+  }
+
+  if (button) {
+    button.disabled = true;
+    button.textContent = "测试中…";
+  }
+  if (resultBox) {
+    resultBox.hidden = false;
+    resultBox.classList.remove("error");
+    resultBox.textContent = "正在执行工作流…";
+  }
+  if (meta) meta.textContent = "";
+  try {
+    const result = await bridge.apiPost("panel/test", {
+      workflow: wf,
+      test_text: (item._testText || "").trim() || "你好",
+    });
+    if (result && result.ok) {
+      if (resultBox) resultBox.textContent = result.output || "（工作流没有返回内容）";
+      if (meta) meta.textContent = `${result.mode || "sync"} · ${result.elapsed ?? 0}s`;
+    } else {
+      if (resultBox) {
+        resultBox.classList.add("error");
+        resultBox.textContent = `失败：${(result && result.error) || "未知错误"}`;
+      }
+    }
+  } catch (err) {
+    if (resultBox) {
+      resultBox.classList.add("error");
+      resultBox.textContent = `失败：${errText(err)}`;
+    }
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = "运行测试";
     }
   }
 }
 
-function boot() {
+function bindEditorEvents() {
+  els.editorView.addEventListener("input", (ev) => {
+    const target = ev.target;
+    const name = target?.dataset?.field;
+    if (!name) return;
+    const item = selectedItem();
+    if (!item) return;
+
+    if (name === "enabled") {
+      item.enabled = target.checked;
+      updateChip(els.editorView, item);
+      renderSidebar();
+    } else if (name === "api_key") {
+      item.api_key = target.value.trim();
+      if (item.api_key) item.has_api_key = true;
+      updateChip(els.editorView, item);
+      renderSidebar();
+    } else if (name === "extra_inputs") {
+      item._extraRaw = target.value;
+      const parsed = parseExtra(target.value);
+      target.classList.toggle("invalid", !parsed.ok);
+    } else if (name === "timeout_seconds") {
+      item.timeout_seconds = Number(target.value || 0);
+    } else if (name === "test_text") {
+      item._testText = target.value;
+      return;
+    } else if (name === "name") {
+      const old = item.name;
+      item.name = target.value;
+      els.crumbCurrent.textContent = target.value || "未命名";
+      renderSidebar();
+    } else {
+      item[name] = target.value;
+      if (name === "description") renderSidebar();
+    }
+    setDirty(true);
+  });
+
+  els.editorView.addEventListener("click", (ev) => {
+    const action = ev.target?.dataset?.action;
+    if (!action) return;
+    if (action === "delete") {
+      deleteSelected();
+      return;
+    }
+    if (action === "run-test") {
+      testSelected();
+      return;
+    }
+    if (action === "toggle-advanced") {
+      const advanced = els.editorView.querySelector('[data-role="advanced"]');
+      const button = ev.target;
+      const item = selectedItem();
+      advanced.hidden = !advanced.hidden;
+      if (item) {
+        if (advanced.hidden) expanded.delete(item._id);
+        else expanded.add(item._id);
+      }
+      button.textContent = advanced.hidden ? "高级选项" : "收起高级选项";
+    }
+  });
+}
+
+function bindStatic() {
+  els.navHome.addEventListener("click", () => selectItem(null));
   els.add.addEventListener("click", addWorkflow);
-  els.emptyAdd.addEventListener("click", addWorkflow);
+  els.homeAdd.addEventListener("click", addWorkflow);
   els.save.addEventListener("click", save);
   els.refresh.addEventListener("click", refresh);
   els.retry.addEventListener("click", load);
 
-  els.defaultWorkflow.addEventListener("change", () => setDirty(true));
-  els.defaultTimeout.addEventListener("input", () => setDirty(true));
-  els.maxChars.addEventListener("input", () => setDirty(true));
+  els.search.addEventListener("input", () => {
+    state.query = els.search.value;
+    renderSidebar();
+  });
+
+  els.filters.addEventListener("click", (ev) => {
+    const btn = ev.target.closest(".filter");
+    if (!btn) return;
+    state.filter = btn.dataset.filter || "all";
+    renderSidebar();
+  });
+
+  els.defaultTimeout.addEventListener("input", () => {
+    state.settings.default_timeout_seconds = Number(els.defaultTimeout.value || 600);
+    setDirty(true);
+  });
+  els.maxChars.addEventListener("input", () => {
+    state.settings.max_output_chars = Number(els.maxChars.value || 0);
+    setDirty(true);
+  });
 
   els.modalOk.addEventListener("click", () => finishModal(true));
   els.modalCancel.addEventListener("click", () => finishModal(false));
@@ -506,6 +660,12 @@ function boot() {
   window.addEventListener("unhandledrejection", (ev) => {
     toast(errText(ev.reason), true);
   });
+
+  bindEditorEvents();
+}
+
+function boot() {
+  bindStatic();
 
   if (!bridge) {
     els.pageError.hidden = false;
