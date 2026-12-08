@@ -750,6 +750,77 @@ async def test_panel(plugin: types.ModuleType, port: int) -> None:
     check(res["_status"] == 400 and "API Key" in res["_json"]["message"], "无 Key 测试拒绝")
 
 
+async def test_input_merge(plugin: types.ModuleType) -> None:
+    """LLM 提取出的主输入（role_id）必须优先于整句 text。"""
+
+    class CaptureClient:
+        def __init__(self):
+            self.calls = []
+
+        async def run(self, spec, inputs, user, **kwargs):
+            self.calls.append(dict(inputs))
+            return {
+                "ok": True,
+                "output": "ok",
+                "error": "",
+                "workflow_run_id": None,
+                "mode": "test",
+                "elapsed": 0,
+            }
+
+    instance, _, _ = make_plugin(plugin, {})
+    instance.store.save(
+        {
+            "version": 1,
+            "default_workflow": "画像",
+            "settings": {"max_output_chars": 4000, "default_timeout_seconds": 30},
+            "workflows": [
+                {
+                    "name": "画像",
+                    "base_url": "",
+                    "run_url": "http://127.0.0.1:1/v1/workflows/run",
+                    "api_key": "app-test",
+                    "input_key": "role_id",
+                    "output_key": "result",
+                    "response_mode": "auto",
+                    "timeout_seconds": 30,
+                    "extra_inputs": {
+                        "labels": "role_name,role_url,role_prepaid,role_score_last_all",
+                        "pid": "nsh",
+                    },
+                    "enabled": True,
+                }
+            ],
+        }
+    )
+    capture = CaptureClient()
+    instance.client = capture
+
+    await instance.run_workflow(
+        text="查询角色 9780324701301 的画像",
+        workflow="画像",
+        extra_inputs={"role_id": "9780324701301"},
+    )
+    sent = capture.calls[-1]
+    check(sent.get("role_id") == "9780324701301", f"显式 role_id 优先：{sent}")
+    check(sent.get("labels", "").startswith("role_name"), "固定 labels 传入")
+    check(sent.get("pid") == "nsh", "固定 pid 传入")
+
+    await instance.run_workflow(text="9780324701301", workflow="画像")
+    check(capture.calls[-1].get("role_id") == "9780324701301", "无显式输入时用 text")
+
+    tool = plugin.DifyRunWorkflowTool()
+    tool_ctx = SimpleNamespace(context=SimpleNamespace(event=FakeEvent("x", sender="999")))
+    out = await tool.call(
+        tool_ctx,
+        text="查询角色 9780324701301 的画像",
+        workflow="画像",
+        inputs={"role_id": "9780324701301"},
+    )
+    check(out == "ok", f"工具调用成功：{out}")
+    check(capture.calls[-1].get("role_id") == "9780324701301", "工具路径显式输入优先")
+
+
 async def main() -> None:
     # 本机代理会拦截 127.0.0.1，测试直连
     for key in ("NO_PROXY", "no_proxy"):
@@ -773,6 +844,7 @@ async def main() -> None:
         await test_client(plugin, port)
         await test_plugin(plugin, port)
         await test_panel(plugin, port)
+        await test_input_merge(plugin)
         print("ALL TESTS PASSED")
     finally:
         server.shutdown()

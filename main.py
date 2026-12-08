@@ -83,7 +83,7 @@ from .workflow_store import (
     store_to_specs,
 )
 
-PLUGIN_VERSION = "1.1.0"
+PLUGIN_VERSION = "1.1.1"
 PANEL_VIEW = "workflow"
 
 _PLUGIN: "DifyPlugin | None" = None
@@ -276,7 +276,8 @@ class DifyRunWorkflowTool(FunctionTool[AstrAgentContext]):
     description: str = (
         "调用 Dify 工作流处理用户的请求并返回工作流输出。"
         "text 填用户原始需求；workflow 可选，仅在存在多个工作流且用户指明了哪一个时填写；"
-        "inputs 可选，用于补充工作流的其他输入变量（不要重复填 text 对应的输入变量）。"
+        "inputs 可选：若用户请求里含结构化参数（如角色 ID、订单号），"
+        "把主输入变量也放进 inputs（键名见工作流列表），它的值优先于 text；text 仍填用户原话。"
         "工作流耗时可能较长，调用后耐心等待结果。"
     )
     parameters: dict = Field(
@@ -293,7 +294,10 @@ class DifyRunWorkflowTool(FunctionTool[AstrAgentContext]):
                 },
                 "inputs": {
                     "type": "object",
-                    "description": "额外输入变量（可选），如 {\"server\": \"1\"}。",
+                    "description": (
+                        "输入变量（可选），如 {\"role_id\": \"12345\", \"server\": \"1\"}。"
+                        "主输入变量在这里给出时会优先于 text。"
+                    ),
                     "additionalProperties": True,
                 },
             },
@@ -607,13 +611,20 @@ class DifyPlugin(Star):
             return "还没有可用的 Dify 工作流，请先在插件面板「Dify 工作流」中添加。"
         spec = pick_workflow(specs, workflow)
         inputs: dict[str, Any] = dict(spec.extra_inputs)
-        if text and spec.input_key:
-            inputs[spec.input_key] = text
+        explicit_main: Any = None
         if extra_inputs:
             for key, value in extra_inputs.items():
-                if str(key) == spec.input_key:
-                    continue  # text 优先
-                inputs[str(key)] = value
+                key = str(key)
+                if key == spec.input_key:
+                    # LLM 明确提取出的主输入（如角色 ID）优先于整句 text
+                    if value is not None and str(value).strip():
+                        explicit_main = value
+                    continue
+                inputs[key] = value
+        if spec.input_key:
+            main_value = explicit_main if explicit_main is not None else text
+            if main_value is not None and str(main_value).strip():
+                inputs[spec.input_key] = main_value
         if not inputs:
             return f"Dify 工作流「{spec.name}」没有输入内容。"
 
