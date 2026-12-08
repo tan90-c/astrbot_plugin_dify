@@ -12,8 +12,10 @@ import importlib.util
 import json
 import os
 import sys
+import tempfile
 import threading
 import types
+import uuid
 from dataclasses import field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -63,15 +65,27 @@ def _install_astrbot_stubs() -> None:
         pass
 
     class Star:
-        def __init__(self, context: Any = None):
+        def __init__(self, context: Any = None, config: Any = None):
             self.context = context
 
     class Context:
         def __init__(self):
             self.tools: list[Any] = []
+            self.routes: list[Any] = []
 
         def add_llm_tools(self, *tools: Any) -> None:
             self.tools.extend(tools)
+
+        def register_web_api(self, route, handler, methods, desc="") -> None:
+            self.routes.append((route, handler, methods, desc))
+
+    class StarTools:
+        @staticmethod
+        def get_data_dir(plugin_name: str | None = None):
+            base = os.environ.get("DIFY_TEST_DATA_DIR") or str(ROOT / ".cowork-temp" / "test-data")
+            path = Path(base)
+            path.mkdir(parents=True, exist_ok=True)
+            return path
 
     class Filter:
         @staticmethod
@@ -116,6 +130,28 @@ def _install_astrbot_stubs() -> None:
     star_mod.Context = Context
     star_mod.Star = Star
     star_mod.register = register
+    star_mod.StarTools = StarTools
+
+    class FakeWebRequest:
+        def __init__(self):
+            self.payload: Any = None
+            self.username = "tester"
+            self.method = "POST"
+
+        async def json(self, default=None):
+            return self.payload if self.payload is not None else default
+
+    web_mod = mod("astrbot.api.web")
+    web_mod.request = FakeWebRequest()
+
+    def json_response(data, status=200, **kwargs):
+        return {"_status": status, "_json": data}
+
+    def error_response(message, status_code=400, **kwargs):
+        return {"_status": status_code, "_json": {"ok": False, "message": message}}
+
+    web_mod.json_response = json_response
+    web_mod.error_response = error_response
 
     comp_mod = mod("astrbot.api.message_components")
     comp_mod.Plain = Plain
@@ -134,6 +170,7 @@ def _install_astrbot_stubs() -> None:
     astrbot.core = core  # type: ignore[attr-defined]
     api.event = event_mod  # type: ignore[attr-defined]
     api.star = star_mod  # type: ignore[attr-defined]
+    api.web = web_mod  # type: ignore[attr-defined]
     api.message_components = comp_mod  # type: ignore[attr-defined]
     core.agent = agent  # type: ignore[attr-defined]
     agent.tool = tool_mod  # type: ignore[attr-defined]
@@ -352,9 +389,13 @@ class FakeEvent:
 class FakeStarContext:
     def __init__(self):
         self.tools: list[Any] = []
+        self.routes: list[Any] = []
 
     def add_llm_tools(self, *tools: Any) -> None:
         self.tools.extend(tools)
+
+    def register_web_api(self, route, handler, methods, desc=""):
+        self.routes.append((route, handler, methods, desc))
 
 
 # --------------------------------------------------------------------------- #
@@ -512,6 +553,17 @@ async def test_client(plugin: types.ModuleType, port: int) -> None:
                 os.environ[key] = value
 
 
+def make_plugin(plugin: types.ModuleType, config: dict) -> tuple[Any, Any, Path]:
+    (ROOT / ".cowork-temp").mkdir(parents=True, exist_ok=True)
+    data_dir = Path(
+        tempfile.mkdtemp(prefix="dify-test-", dir=str(ROOT / ".cowork-temp"))
+    )
+    os.environ["DIFY_TEST_DATA_DIR"] = str(data_dir)
+    ctx = FakeStarContext()
+    instance = plugin.DifyPlugin(ctx, config)
+    return instance, ctx, data_dir
+
+
 async def test_plugin(plugin: types.ModuleType, port: int) -> None:
     config = {
         "base_url": f"http://127.0.0.1:{port}",
@@ -523,9 +575,11 @@ async def test_plugin(plugin: types.ModuleType, port: int) -> None:
         "poll_interval_seconds": 1,
         "idle_timeout_seconds": 10,
     }
-    ctx = FakeStarContext()
-    instance = plugin.DifyPlugin(ctx, config)
+    instance, ctx, data_dir = make_plugin(plugin, config)
     check(len(ctx.tools) == 2, "注册两个 LLM 工具")
+    check((data_dir / "workflows.json").exists(), "旧配置已迁移到面板存储")
+    check(instance.config.get("api_key") == "", "迁移后清空旧 api_key")
+    check(len(instance.get_specs()) == 1, "迁移后可调用")
 
     # /dify 内容
     results = [r async for r in instance.dify_command(FakeEvent("/dify 你好"))]
@@ -564,7 +618,7 @@ async def test_plugin(plugin: types.ModuleType, port: int) -> None:
         ],
         ensure_ascii=False,
     )
-    instance2 = plugin.DifyPlugin(FakeStarContext(), config2)
+    instance2, _, _ = make_plugin(plugin, config2)
     results = [r async for r in instance2.dify_command(FakeEvent("/dify 乙 多工作流"))]
     check("回声:多工作流" in results[0].chain[0].text, f"指定工作流：{results[0].chain[0].text}")
     results = [r async for r in instance2.dify_command(FakeEvent("/dify -w 甲 指定"))]
@@ -573,9 +627,127 @@ async def test_plugin(plugin: types.ModuleType, port: int) -> None:
     check("回声:带空格" in results[0].chain[0].text, "-w 引号名称")
 
     # 配置错误提示
-    bad = plugin.DifyPlugin(FakeStarContext(), {"base_url": "", "api_key": ""})
+    bad, _, _ = make_plugin(plugin, {"base_url": "", "api_key": ""})
     results = [r async for r in bad.dify_command(FakeEvent("/dify 测试"))]
-    check("配置错误" in results[0].chain[0].text, "配置错误提示")
+    check("还没有配置" in results[0].chain[0].text, "空配置提示")
+
+
+async def test_panel(plugin: types.ModuleType, port: int) -> None:
+    main_mod = sys.modules["astrbot_plugin_dify.main"]
+    config = {
+        "command_enabled": True,
+        "llm_tool_enabled": True,
+        "network": {
+            "poll_interval_seconds": 1,
+            "idle_timeout_seconds": 10,
+        },
+    }
+    instance, ctx, data_dir = make_plugin(plugin, config)
+    routes = [item[0] for item in ctx.routes]
+    for route in (
+        "/astrbot_plugin_dify/panel",
+        "/astrbot_plugin_dify/panel/save",
+        "/astrbot_plugin_dify/panel/test",
+    ):
+        check(route in routes, f"注册路由 {route}")
+
+    got = await instance.panel_get()
+    check(got["_status"] == 200 and got["_json"]["workflows"] == [], "初始空面板")
+
+    # 缺少 API Key
+    main_mod.request.payload = {
+        "workflows": [{"name": "x", "base_url": f"http://127.0.0.1:{port}"}]
+    }
+    res = await instance.panel_save()
+    check(res["_status"] == 400 and "API Key" in res["_json"]["message"], "缺 Key 报错")
+
+    payload = {
+        "settings": {"max_output_chars": 1000, "default_timeout_seconds": 30},
+        "default_workflow": "测试",
+        "workflows": [
+            {
+                "name": "测试",
+                "description": "面板保存",
+                "base_url": f"http://127.0.0.1:{port}",
+                "api_key": "app-panel",
+                "input_key": "query",
+                "output_key": "result",
+                "response_mode": "auto",
+                "timeout_seconds": 0,
+                "extra_inputs": {},
+                "enabled": True,
+            }
+        ],
+    }
+    main_mod.request.payload = payload
+    res = await instance.panel_save()
+    check(res["_status"] == 200 and res["_json"]["saved"], "保存成功")
+    check((data_dir / "workflows.json").exists(), "写入面板存储")
+    check(len(instance.get_specs()) == 1, "保存后立即可用")
+
+    got = await instance.panel_get()
+    wf = got["_json"]["workflows"][0]
+    check(wf["api_key"] == "" and wf["has_api_key"], "面板不回传明文密钥")
+    check("****" in wf["api_key_masked"], "密钥掩码")
+    check("app-panel" not in json.dumps(got, ensure_ascii=False), "响应不含密钥原文")
+
+    # 留空 Key + 改名：保留旧密钥
+    payload2 = json.loads(json.dumps(payload))
+    payload2["workflows"][0]["api_key"] = ""
+    payload2["workflows"][0]["original_name"] = "测试"
+    payload2["workflows"][0]["name"] = "测试改名"
+    payload2["default_workflow"] = "测试改名"
+    main_mod.request.payload = payload2
+    res = await instance.panel_save()
+    check(res["_status"] == 200, "改名保存成功")
+    specs = instance.get_specs()
+    check(specs[0].name == "测试改名" and specs[0].api_key == "app-panel", "改名保留密钥")
+
+    # 面板测试
+    main_mod.request.payload = {
+        "workflow": payload2["workflows"][0],
+        "test_text": "面板",
+    }
+    res = await instance.panel_test()
+    check(res["_status"] == 200 and res["_json"]["ok"], f"面板测试：{res}")
+    check("回声:面板" in res["_json"]["output"], "面板测试输出")
+
+    # 指令走面板存储
+    results = [r async for r in instance.dify_command(FakeEvent("/dify 面板指令"))]
+    check("回声:面板指令" in results[0].chain[0].text, "指令使用面板工作流")
+
+    # 重名
+    duplicated = json.loads(json.dumps(payload2))
+    duplicated["workflows"].append(dict(duplicated["workflows"][0]))
+    main_mod.request.payload = duplicated
+    res = await instance.panel_save()
+    check(res["_status"] == 400 and "重复" in res["_json"]["message"], "重名拒绝")
+
+    # 非法 JSON 固定输入
+    bad_extra = json.loads(json.dumps(payload2))
+    bad_extra["workflows"][0]["extra_inputs"] = "{bad"
+    main_mod.request.payload = bad_extra
+    res = await instance.panel_save()
+    check(res["_status"] == 400 and "JSON" in res["_json"]["message"], "非法固定输入拒绝")
+
+    # 停用的草稿允许暂不填 Key
+    draft = json.loads(json.dumps(payload2))
+    draft["workflows"].append(
+        {
+            "name": "草稿",
+            "base_url": f"http://127.0.0.1:{port}",
+            "input_key": "query",
+            "enabled": False,
+        }
+    )
+    main_mod.request.payload = draft
+    res = await instance.panel_save()
+    check(res["_status"] == 200, f"停用草稿可保存：{res}")
+    check(len(instance.get_specs()) == 1, "停用草稿不参与调用")
+
+    main_mod.request.payload = {"workflow": draft["workflows"][-1], "test_text": "x"}
+    res = await instance.panel_test()
+    check(res["_status"] == 400 and "API Key" in res["_json"]["message"], "无 Key 测试拒绝")
 
 
 async def main() -> None:
@@ -600,6 +772,7 @@ async def main() -> None:
         test_config(plugin)
         await test_client(plugin, port)
         await test_plugin(plugin, port)
+        await test_panel(plugin, port)
         print("ALL TESTS PASSED")
     finally:
         server.shutdown()

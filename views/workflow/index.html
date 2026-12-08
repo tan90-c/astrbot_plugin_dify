@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dify 工作流</title>
+  <style>
+    :root {
+      --bg: #f5f6f8;
+      --card: #ffffff;
+      --card-2: #fafbfc;
+      --text: #171a1f;
+      --muted: #6b7280;
+      --border: #e3e6ea;
+      --primary: #155eef;
+      --primary-hover: #0d4fd8;
+      --danger: #d92d20;
+      --ok: #067647;
+      --warn: #b54708;
+      --shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 8px 24px rgba(16, 24, 40, .04);
+      --radius: 14px;
+    }
+    html[data-theme="dark"] {
+      --bg: #0f1115;
+      --card: #171a20;
+      --card-2: #1c2027;
+      --text: #e8eaee;
+      --muted: #98a2b3;
+      --border: #2a2f38;
+      --primary: #5b8cff;
+      --primary-hover: #7aa2ff;
+      --danger: #ff6b5e;
+      --ok: #4ade80;
+      --warn: #fbbf24;
+      --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 10px 30px rgba(0, 0, 0, .25);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .page { max-width: 1080px; margin: 0 auto; padding: 26px 20px 64px; }
+
+    .hero {
+      display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+      padding: 4px 2px 20px;
+    }
+    .hero-left { display: flex; align-items: center; gap: 14px; min-width: 0; flex: 1; }
+    .logo {
+      width: 46px; height: 46px; border-radius: 12px; flex: 0 0 auto;
+      display: grid; place-items: center;
+      background: linear-gradient(135deg, #0033ff 0%, #7aa2ff 60%, #dbeafe 100%);
+      color: #fff; font-weight: 800; font-size: 22px;
+      box-shadow: 0 6px 18px rgba(21, 94, 239, .25);
+    }
+    h1 { margin: 0; font-size: 20px; letter-spacing: -.01em; }
+    .hero p { margin: 3px 0 0; color: var(--muted); font-size: 13px; }
+    .hero-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+    .save-state { font-size: 12px; color: var(--muted); margin-right: 4px; white-space: nowrap; }
+    .save-state.dirty { color: var(--warn); }
+
+    .btn {
+      appearance: none; border: 1px solid transparent; border-radius: 9px;
+      padding: 8px 13px; font-size: 13px; font-weight: 600; cursor: pointer;
+      background: var(--card); color: var(--text); transition: .15s ease;
+      white-space: nowrap;
+    }
+    .btn:hover { border-color: var(--border); }
+    .btn:disabled { opacity: .5; cursor: not-allowed; }
+    .btn.primary { background: var(--primary); color: #fff; }
+    .btn.primary:hover:not(:disabled) { background: var(--primary-hover); border-color: transparent; }
+    .btn.ghost { background: transparent; border-color: var(--border); color: var(--text); }
+    .btn.small { padding: 5px 10px; font-size: 12px; border-radius: 8px; }
+    .btn.danger-ghost { background: transparent; border-color: transparent; color: var(--danger); }
+    .btn.danger-ghost:hover { border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
+
+    .panel {
+      background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+      box-shadow: var(--shadow); padding: 18px; margin-bottom: 22px;
+    }
+    .panel-title { font-weight: 700; font-size: 14px; margin-bottom: 12px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    @media (max-width: 760px) { .grid-3 { grid-template-columns: 1fr; } }
+
+    label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted); min-width: 0; }
+    input, select, textarea {
+      width: 100%; border: 1px solid var(--border); border-radius: 8px;
+      background: var(--card-2); color: var(--text);
+      padding: 8px 10px; font: inherit; font-size: 13px; outline: none;
+    }
+    input:focus, select:focus, textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 15%, transparent); }
+    input::placeholder, textarea::placeholder { color: var(--muted); opacity: .75; }
+    textarea { resize: vertical; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
+
+    .list-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin: 2px 2px 12px; }
+    .list-head h2 { margin: 0; font-size: 15px; }
+    .muted { color: var(--muted); font-size: 12px; }
+
+    .workflow-list { display: flex; flex-direction: column; gap: 14px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+      box-shadow: var(--shadow); overflow: hidden;
+    }
+    .card-head {
+      display: flex; align-items: center; gap: 10px; padding: 12px 14px;
+      border-bottom: 1px solid var(--border); background: var(--card);
+    }
+    .card-head .name {
+      flex: 1 1 220px; min-width: 160px; font-weight: 700; font-size: 14px;
+      border-color: transparent; background: transparent; padding: 5px 7px;
+    }
+    .card-head .name:hover { border-color: var(--border); }
+    .chip {
+      font-size: 11px; padding: 3px 8px; border-radius: 999px; white-space: nowrap;
+      background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--ok);
+    }
+    .chip.warn { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); }
+    .chip.off { background: color-mix(in srgb, var(--muted) 14%, transparent); color: var(--muted); }
+    .spacer { flex: 1; }
+
+    .switch { position: relative; width: 36px; height: 21px; flex: 0 0 auto; cursor: pointer; }
+    .switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+    .switch span {
+      position: absolute; inset: 0; border-radius: 999px; background: var(--border); transition: .18s;
+    }
+    .switch span::after {
+      content: ""; position: absolute; width: 15px; height: 15px; border-radius: 50%;
+      top: 3px; left: 3px; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: .18s;
+    }
+    .switch input:checked + span { background: var(--primary); }
+    .switch input:checked + span::after { transform: translateX(15px); }
+
+    .card-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 14px; }
+    .card-body .span-2 { grid-column: 1 / -1; }
+    @media (max-width: 760px) { .card-body { grid-template-columns: 1fr; } .card-body .span-2 { grid-column: auto; } }
+    .link {
+      align-self: end; justify-self: start; border: 0; background: transparent; color: var(--primary);
+      font: inherit; font-size: 12px; cursor: pointer; padding: 8px 0;
+    }
+    .card-advanced {
+      display: grid; grid-template-columns: 1fr; gap: 12px;
+      padding: 0 14px 14px; border-top: 1px dashed var(--border); margin-top: -4px; padding-top: 14px;
+    }
+    .card-advanced[hidden] { display: none; }
+    .card-test {
+      display: flex; align-items: center; gap: 10px;
+      padding: 11px 14px; border-top: 1px solid var(--border); background: var(--card-2);
+    }
+    .card-test input { flex: 1; }
+    .test-meta { font-size: 11px; color: var(--muted); white-space: nowrap; }
+    .test-result {
+      margin: 0; padding: 12px 14px; max-height: 260px; overflow: auto;
+      border-top: 1px solid var(--border); background: color-mix(in srgb, var(--card-2) 70%, transparent);
+      font: 12px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; word-break: break-word;
+    }
+    .test-result[hidden] { display: none; }
+    .test-result.error { color: var(--danger); }
+    .card.disabled { opacity: .72; }
+    .invalid { border-color: var(--danger) !important; }
+
+    .empty {
+      text-align: center; padding: 54px 20px; border: 1px dashed var(--border); border-radius: var(--radius);
+      background: var(--card);
+    }
+    .empty h3 { margin: 0 0 6px; font-size: 16px; }
+    .empty p { margin: 0 0 18px; color: var(--muted); font-size: 13px; }
+
+    #toast {
+      position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 12px);
+      background: #111827; color: #fff; padding: 9px 15px; border-radius: 9px;
+      font-size: 13px; opacity: 0; pointer-events: none; transition: .2s ease; z-index: 50;
+      max-width: min(560px, calc(100vw - 40px));
+    }
+    #toast.show { opacity: 1; transform: translate(-50%, 0); }
+    #toast.error { background: var(--danger); }
+
+    #modal-mask {
+      position: fixed; inset: 0; background: rgba(10, 12, 16, .52);
+      display: none; align-items: center; justify-content: center; z-index: 60; padding: 20px;
+    }
+    #modal-mask.show { display: flex; }
+    #modal {
+      width: min(420px, 100%); background: var(--card); border-radius: 14px;
+      padding: 20px; box-shadow: 0 20px 60px rgba(0,0,0,.3); border: 1px solid var(--border);
+    }
+    #modal h3 { margin: 0 0 8px; font-size: 15px; }
+    #modal-message { color: var(--muted); font-size: 13px; white-space: pre-wrap; }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+
+    .page-error { padding: 40px 0; text-align: center; color: var(--muted); }
+    .page-error button { margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header class="hero">
+      <div class="hero-left">
+        <div class="logo">D</div>
+        <div>
+          <h1>Dify 工作流</h1>
+          <p>在面板里接入 Dify 应用；聊天中用 <code>/dify</code> 或让大模型自动调用。</p>
+        </div>
+      </div>
+      <div class="hero-actions">
+        <span id="save-state" class="save-state">已保存</span>
+        <button id="btn-refresh" class="btn ghost" type="button">刷新</button>
+        <button id="btn-save" class="btn primary" type="button" disabled>保存全部</button>
+      </div>
+    </header>
+
+    <section class="panel">
+      <div class="panel-title">全局设置</div>
+      <div class="grid-3">
+        <label>默认工作流
+          <select id="default-workflow"><option value="">第一个工作流</option></select>
+        </label>
+        <label>默认超时（秒）
+          <input id="default-timeout" type="number" min="10" max="86400" step="1" />
+        </label>
+        <label>回复最大字符数
+          <input id="max-output-chars" type="number" min="0" max="200000" step="100" />
+        </label>
+      </div>
+    </section>
+
+    <div class="list-head">
+      <div>
+        <h2>工作流</h2>
+        <span id="workflow-count" class="muted">0 个</span>
+      </div>
+      <button id="btn-add" class="btn primary" type="button">＋ 添加工作流</button>
+    </div>
+
+    <div id="workflow-list" class="workflow-list"></div>
+
+    <div id="empty-state" class="empty" hidden>
+      <h3>还没有接入工作流</h3>
+      <p>在 Dify 应用的「访问 API」里拿到 API Key，然后添加进来。</p>
+      <button id="empty-add" class="btn primary" type="button">添加第一个工作流</button>
+    </div>
+
+    <div id="page-error" class="page-error" hidden>
+      <div id="page-error-text">加载失败</div>
+      <button id="btn-retry" class="btn ghost" type="button">重试</button>
+    </div>
+  </div>
+
+  <template id="card-tpl">
+    <article class="card">
+      <div class="card-head">
+        <label class="switch" title="启用/停用">
+          <input type="checkbox" data-field="enabled" />
+          <span></span>
+        </label>
+        <input class="name" data-field="name" placeholder="工作流名称" maxlength="64" />
+        <span class="chip" data-role="status"></span>
+        <div class="spacer"></div>
+        <button class="btn small ghost" type="button" data-action="test">测试</button>
+        <button class="btn small danger-ghost" type="button" data-action="delete">删除</button>
+      </div>
+
+      <div class="card-body">
+        <label class="span-2">说明
+          <input data-field="description" placeholder="给大模型看的用途说明，例如：输入角色 ID 查询角色信息" maxlength="500" />
+        </label>
+        <label class="span-2">Dify 地址
+          <input data-field="base_url" placeholder="http://127.0.0.1:5001 或 https://api.dify.ai" />
+        </label>
+        <label>API Key
+          <input data-field="api_key" type="password" autocomplete="new-password" placeholder="app-..." />
+        </label>
+        <label>输入变量
+          <input data-field="input_key" placeholder="query" maxlength="64" />
+        </label>
+        <label>输出变量
+          <input data-field="output_key" placeholder="result" maxlength="64" />
+        </label>
+        <label>响应模式
+          <select data-field="response_mode">
+            <option value="auto">auto（推荐）</option>
+            <option value="streaming">streaming</option>
+            <option value="blocking">blocking</option>
+          </select>
+        </label>
+        <label>超时（秒）
+          <input data-field="timeout_seconds" type="number" min="0" max="86400" step="1" placeholder="0 = 用默认值" />
+        </label>
+        <button class="link" type="button" data-action="toggle-advanced">高级选项</button>
+      </div>
+
+      <div class="card-advanced" data-role="advanced" hidden>
+        <label>完整运行地址（可选，优先级最高）
+          <input data-field="run_url" placeholder="https://example.com/v1/workflows/run" />
+        </label>
+        <label>固定输入（JSON 对象）
+          <textarea data-field="extra_inputs" rows="3" placeholder='{"server": "1"}'></textarea>
+        </label>
+      </div>
+
+      <div class="card-test">
+        <input data-field="test_text" placeholder="测试输入，默认「你好」" />
+        <span class="test-meta" data-role="test-meta"></span>
+      </div>
+      <pre class="test-result" data-role="result" hidden></pre>
+    </article>
+  </template>
+
+  <div id="toast"></div>
+
+  <div id="modal-mask">
+    <div id="modal" role="dialog" aria-modal="true">
+      <h3 id="modal-title">确认</h3>
+      <div id="modal-message"></div>
+      <div class="modal-actions">
+        <button id="modal-cancel" class="btn ghost" type="button">取消</button>
+        <button id="modal-ok" class="btn primary" type="button">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

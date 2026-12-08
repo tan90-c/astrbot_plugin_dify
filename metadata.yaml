@@ -1,11 +1,16 @@
 name: astrbot_plugin_dify
 display_name: Dify 工作流接入
-short_desc: 把 Dify 工作流接入 AstrBot，支持 /dify 指令与 LLM 工具
-desc: 把 Dify 工作流接入 AstrBot：/dify 指令与 LLM 工具，支持 Dify Cloud 和自建 Dify（任意域名/端口/路径前缀），streaming + blocking + 断线轮询续等。
-version: "1.0.0"
+short_desc: 把 Dify 工作流接入 AstrBot，独立面板配置，支持 /dify 指令与 LLM 工具
+desc: 把 Dify 工作流接入 AstrBot：独立面板管理多个工作流，支持 Dify Cloud 和自建 Dify（任意域名/端口/路径前缀），streaming + blocking + 断线轮询续等。
+version: "1.1.0"
 author: "TC130"
 repo: "https://github.com/tan90-c/astrbot_plugin_dify"
 astrbot_version: ">=4.0.0"
+views:
+  - name: workflow
+    target: plugin_page
+    title: Dify 工作流
+    description: 接入与管理 Dify 工作流
 tags:
   - dify
   - workflow

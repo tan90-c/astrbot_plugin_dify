@@ -1,14 +1,12 @@
 # -*- coding: utf-8 -*-
 """AstrBot Dify 工作流插件。
 
-把 Dify 工作流接入 AstrBot：
+工作流走独立面板（WebUI 插件页 → Dify 工作流）配置，插件设置只保留开关与网络参数。
+
 - 指令：/dify <内容>（可选 /dify 列表、/dify 帮助、/dify 工作流名 内容）
 - LLM 工具：dify_list_workflows / dify_run_workflow
+- 面板：views/workflow/（GET/POST /astrbot_plugin_dify/panel*）
 - 支持 Dify Cloud 与自建 Dify（任意域名、端口、路径前缀）
-
-Dify 工作流 API 约定：
-    POST {base}/workflows/run
-    GET  {base}/workflows/run/{workflow_run_id}
 """
 
 from __future__ import annotations
@@ -28,31 +26,78 @@ from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.tool import FunctionTool, ToolExecResult
 from astrbot.core.astr_agent_context import AstrAgentContext
 
+try:  # AstrBot >= 4.30 推荐入口
+    from astrbot.api.web import error_response, json_response, request
+except ImportError:  # 旧版本 / 测试环境回退
+    import json as _json
+
+    from quart import Response as _QuartResponse
+    from quart import request as _quart_request
+
+    def json_response(data, status=200, **kwargs):
+        return _QuartResponse(
+            _json.dumps(data, ensure_ascii=False, default=str),
+            status=status,
+            mimetype="application/json",
+        )
+
+    def error_response(message, status_code=400, **kwargs):
+        return json_response({"ok": False, "message": message}, status=status_code)
+
+    class _RequestProxy:
+        @property
+        def method(self):
+            return _quart_request.method
+
+        @property
+        def username(self):
+            return None
+
+        async def json(self, default=None):
+            try:
+                data = await _quart_request.get_json(silent=True)
+            except Exception:
+                data = None
+            return default if data is None else data
+
+    request = _RequestProxy()
+
 from .dify_client import (
     DEFAULT_IDLE_TIMEOUT_SECONDS,
-    DEFAULT_INPUT_KEY,
-    DEFAULT_OUTPUT_KEY,
     DEFAULT_TIMEOUT_SECONDS,
     DifyClient,
     DifyConfigError,
     WorkflowSpec,
-    build_workflows,
     describe_workflows,
     pick_workflow,
 )
+from .workflow_store import (
+    PLUGIN_NAME,
+    WorkflowStore,
+    build_store_from_payload,
+    default_settings,
+    entry_to_spec,
+    normalize_entry,
+    public_store,
+    store_from_legacy_config,
+    store_to_specs,
+)
 
-PLUGIN_NAME = "astrbot_plugin_dify"
-PLUGIN_VERSION = "1.0.0"
+PLUGIN_VERSION = "1.1.0"
+PANEL_VIEW = "workflow"
 
-# 插件实例，供 LLM 工具读取配置（AstrBot 工具实例不持有插件对象）
 _PLUGIN: "DifyPlugin | None" = None
 
 _AT_MARK_RE = re.compile(r"\[[A-Za-z]+:[^\]]*\]")
 _CMD_PREFIX_RE = re.compile(r"^[/!#]?\s*dify(?:@[^\s]+)?\s*", re.IGNORECASE)
 
 
+# --------------------------------------------------------------------------- #
+# 配置读取
+# --------------------------------------------------------------------------- #
+
+
 def _cfg(config: Any, key: str, default: Any = None) -> Any:
-    """兼容 dict 与 AstrBotConfig 的配置读取。"""
     if config is None:
         return default
     if isinstance(config, dict):
@@ -118,7 +163,6 @@ def _command_args(event: AstrMessageEvent) -> str:
 
 
 def _event_from_context(context: Any) -> AstrMessageEvent | None:
-    """AstrBot 工具上下文 -> 当前消息事件。"""
     try:
         agent_ctx = getattr(context, "context", None)
         event = getattr(agent_ctx, "event", None) if agent_ctx is not None else None
@@ -173,7 +217,7 @@ def _hint_for_error(message: str) -> str:
     if " 404" in text:
         hints.append("地址不对：Dify 运行接口通常是 {base}/v1/workflows/run")
     if " 400" in text:
-        hints.append("输入变量名/类型与 Dify 工作流不一致，检查 input_key 与 extra_inputs")
+        hints.append("输入变量名/类型与 Dify 工作流不一致，检查输入变量与固定输入")
     if "Cannot connect" in text or "无法连接" in text:
         hints.append("自建 Dify 需保证 AstrBot 所在机器能访问该地址")
     return ("；提示：" + "；".join(hints)) if hints else ""
@@ -212,7 +256,7 @@ class DifyListWorkflowsTool(FunctionTool[AstrAgentContext]):
         except DifyConfigError as e:
             return f"Dify 配置错误：{e}"
         if not specs:
-            return "没有配置任何 Dify 工作流。"
+            return "没有配置任何 Dify 工作流。请在 AstrBot 插件面板「Dify 工作流」中添加。"
         return "可用 Dify 工作流：\n" + describe_workflows(specs)
 
 
@@ -284,8 +328,8 @@ class DifyRunWorkflowTool(FunctionTool[AstrAgentContext]):
 
 @register(
     "dify",
-    "mod-maker",
-    "Dify 工作流接入：/dify 指令与 LLM 工具，支持 Dify Cloud 与自建 Dify",
+    "TC130",
+    "Dify 工作流接入：/dify 指令、LLM 工具与独立工作流面板，支持 Dify Cloud 与自建 Dify",
     PLUGIN_VERSION,
     "https://github.com/tan90-c/astrbot_plugin_dify",
 )
@@ -294,12 +338,15 @@ class DifyPlugin(Star):
         super().__init__(context)
         global _PLUGIN
         self.config = config or {}
+        self.store = WorkflowStore()
         _PLUGIN = self
+
+        self._migrate_legacy_config()
         self.client = self._build_client()
 
         if _cfg_bool(self.config, "llm_tool_enabled", True):
             tools = [DifyListWorkflowsTool(), DifyRunWorkflowTool()]
-            timeout = self._default_timeout()
+            timeout = self._max_timeout()
             for tool in tools:
                 try:
                     tool.execution_timeout = float(timeout + 60)
@@ -310,59 +357,218 @@ class DifyPlugin(Star):
             except Exception:
                 logger.exception("Dify 插件注册 LLM 工具失败")
 
+        self._register_panel_api()
+
         logger.info(
-            "Dify 插件已加载：base_url=%s，工作流数=%s",
-            _cfg_str(self.config, "base_url", ""),
+            "Dify 插件已加载：工作流数=%s，面板=%s",
             self._safe_spec_count(),
+            PANEL_VIEW,
+        )
+
+    # -- 面板注册 ---------------------------------------------------------- #
+
+    def _register_panel_api(self) -> None:
+        register_api = getattr(self.context, "register_web_api", None)
+        if not callable(register_api):
+            logger.warning("当前 AstrBot 版本不支持插件 Web API，面板不可用")
+            return
+        try:
+            register_api(
+                f"/{PLUGIN_NAME}/panel",
+                self.panel_get,
+                ["GET"],
+                "读取 Dify 工作流配置",
+            )
+            register_api(
+                f"/{PLUGIN_NAME}/panel/save",
+                self.panel_save,
+                ["POST"],
+                "保存 Dify 工作流配置",
+            )
+            register_api(
+                f"/{PLUGIN_NAME}/panel/test",
+                self.panel_test,
+                ["POST"],
+                "测试 Dify 工作流",
+            )
+        except Exception:
+            logger.exception("Dify 面板接口注册失败")
+
+    async def panel_get(self):
+        return json_response(public_store(self.store.load()))
+
+    async def panel_save(self):
+        payload = await request.json(default=None)
+        try:
+            existing = self.store.load()
+            new_store = build_store_from_payload(payload, existing)
+        except ValueError as e:
+            return error_response(str(e), status_code=400)
+        except Exception as e:
+            logger.exception("Dify 面板保存校验失败")
+            return error_response(f"校验失败：{e}", status_code=400)
+        try:
+            self.store.save(new_store)
+        except Exception as e:
+            logger.exception("Dify 面板保存文件失败")
+            return error_response(f"保存失败：{e}", status_code=500)
+        try:
+            self.reload_config()
+        except Exception:
+            logger.exception("Dify 保存后重建客户端失败")
+        logger.info("Dify 面板已保存 %s 个工作流", len(new_store["workflows"]))
+        return json_response({"saved": True, "count": len(new_store["workflows"])})
+
+    async def panel_test(self):
+        payload = await request.json(default=None)
+        if not isinstance(payload, dict):
+            return error_response("请求体必须是 JSON 对象", status_code=400)
+        raw = payload.get("workflow")
+        if not isinstance(raw, dict):
+            return error_response("缺少 workflow 对象", status_code=400)
+        store = self.store.load()
+        settings = store.get("settings") or default_settings()
+        existing = {
+            str(item.get("name")): item
+            for item in store.get("workflows") or []
+            if isinstance(item, dict) and item.get("name")
+        }
+        try:
+            entry = normalize_entry(raw, existing=existing, settings=settings)
+            spec = entry_to_spec(entry, settings)
+        except (ValueError, DifyConfigError) as e:
+            return error_response(str(e), status_code=400)
+        if not spec.api_key:
+            return error_response("请先填写 API Key 再测试", status_code=400)
+
+        # 面板测试限时，避免一直转圈
+        spec.timeout_seconds = min(spec.timeout_seconds, 120)
+        test_text = str(payload.get("test_text") or "你好").strip()[:2000]
+        inputs = dict(spec.extra_inputs)
+        if spec.input_key:
+            inputs[spec.input_key] = test_text
+
+        try:
+            result = await self.client.run(spec, inputs, "astrbot-panel-test")
+        except Exception as e:
+            logger.exception("Dify 面板测试异常")
+            return json_response(
+                {"ok": False, "error": f"{type(e).__name__}: {e}", "elapsed": 0}
+            )
+
+        if not result.get("ok"):
+            return json_response(
+                {
+                    "ok": False,
+                    "error": str(result.get("error") or "未知错误"),
+                    "elapsed": result.get("elapsed", 0),
+                    "mode": result.get("mode", ""),
+                }
+            )
+        rendered = _render_value(result.get("output"))
+        if len(rendered) > 4000:
+            rendered = rendered[:4000] + "\n……（已截断）"
+        return json_response(
+            {
+                "ok": True,
+                "output": rendered,
+                "elapsed": result.get("elapsed", 0),
+                "mode": result.get("mode", ""),
+            }
         )
 
     # -- 配置 -------------------------------------------------------------- #
 
-    def _default_timeout(self) -> int:
-        value = _cfg_int(self.config, "timeout_seconds", DEFAULT_TIMEOUT_SECONDS)
-        return max(10, min(86400, value))
+    def _net(self, key: str, default: Any) -> Any:
+        net = _cfg(self.config, "network", None)
+        if isinstance(net, dict) and key in net:
+            return net[key]
+        return _cfg(self.config, key, default)
 
     def _build_client(self) -> DifyClient:
         return DifyClient(
-            max_retries=_cfg_int(self.config, "max_retries", 2),
-            poll_interval=_cfg_int(self.config, "poll_interval_seconds", 3),
-            verify_ssl=_cfg_bool(self.config, "verify_ssl", True),
-            idle_timeout=_cfg_int(
-                self.config, "idle_timeout_seconds", DEFAULT_IDLE_TIMEOUT_SECONDS
+            max_retries=int(self._net("max_retries", 2) or 0),
+            poll_interval=int(self._net("poll_interval_seconds", 3) or 3),
+            verify_ssl=bool(self._net("verify_ssl", True)),
+            idle_timeout=int(
+                self._net("idle_timeout_seconds", DEFAULT_IDLE_TIMEOUT_SECONDS)
+                or DEFAULT_IDLE_TIMEOUT_SECONDS
             ),
-            debug=_cfg_bool(self.config, "debug", False),
-            trust_env=_cfg_bool(self.config, "trust_env", True),
+            debug=bool(self._net("debug", False)),
+            trust_env=bool(self._net("trust_env", True)),
         )
 
     def reload_config(self) -> None:
         self.client = self._build_client()
 
-    def get_specs(self) -> list[WorkflowSpec]:
-        workflows = _cfg(self.config, "workflows", [])
-        specs = build_workflows(
-            workflows,
-            base_url=_cfg_str(self.config, "base_url", ""),
-            api_key=_cfg_str(self.config, "api_key", ""),
-            input_key=_cfg_str(self.config, "input_key", DEFAULT_INPUT_KEY) or DEFAULT_INPUT_KEY,
-            output_key=_cfg_str(self.config, "output_key", DEFAULT_OUTPUT_KEY) or DEFAULT_OUTPUT_KEY,
-            response_mode=_cfg_str(self.config, "response_mode", "auto") or "auto",
-            timeout_seconds=self._default_timeout(),
-        )
+    def _max_timeout(self) -> int:
+        try:
+            specs = self.get_specs()
+        except Exception:
+            return DEFAULT_TIMEOUT_SECONDS
         if not specs:
-            return []
-        default_name = _cfg_str(self.config, "default_workflow", "")
-        if default_name:
-            spec = pick_workflow(specs, default_name)
-            specs = [spec] + [s for s in specs if s is not spec]
-        return specs
+            return DEFAULT_TIMEOUT_SECONDS
+        return max(spec.timeout_seconds for spec in specs)
+
+    def _max_output_chars(self) -> int:
+        settings = self.store.load().get("settings") or default_settings()
+        try:
+            return int(settings.get("max_output_chars", 4000))
+        except (TypeError, ValueError):
+            return 4000
+
+    def _migrate_legacy_config(self) -> None:
+        """1.0.0 把配置放在插件设置里；首次启动时搬到面板存储。"""
+        try:
+            if self.store.exists():
+                return
+            legacy = store_from_legacy_config(self.config)
+            if not legacy.get("workflows"):
+                return
+            self.store.save(legacy)
+            # 清空旧密钥，避免同一份 Key 在设置里重复留存
+            changed = False
+            for key in ("api_key", "base_url"):
+                if _cfg(self.config, key):
+                    try:
+                        self.config[key] = ""
+                        changed = True
+                    except Exception:
+                        pass
+            if _cfg(self.config, "workflows"):
+                try:
+                    self.config["workflows"] = []
+                    changed = True
+                except Exception:
+                    pass
+            if changed:
+                saver = getattr(self.config, "save_config_async", None)
+                if callable(saver):
+                    try:
+                        # 插件初始化阶段不阻塞；保存失败也不影响迁移结果
+                        import asyncio
+
+                        asyncio.create_task(saver())
+                    except Exception:
+                        logger.warning("旧配置清理失败，可忽略", exc_info=True)
+            logger.info("Dify 旧配置已迁移到面板存储：%s 个工作流", len(legacy["workflows"]))
+        except Exception:
+            logger.exception("Dify 旧配置迁移失败")
+
+    def get_specs(self) -> list[WorkflowSpec]:
+        """工作流来源：面板存储优先；文件不存在时兼容旧设置。"""
+        if self.store.exists():
+            return store_to_specs(self.store.load())
+        legacy = store_from_legacy_config(self.config)
+        if legacy.get("workflows"):
+            return store_to_specs(legacy)
+        return []
 
     def _safe_spec_count(self) -> str:
         try:
             return str(len(self.get_specs()))
-        except DifyConfigError as e:
-            return f"配置错误（{e}）"
-        except Exception:
-            return "未知"
+        except Exception as e:
+            return f"读取失败（{e}）"
 
     # -- 调用 -------------------------------------------------------------- #
 
@@ -375,13 +581,15 @@ class DifyPlugin(Star):
         event: AstrMessageEvent | None = None,
     ) -> str:
         specs = self.get_specs()
+        if not specs:
+            return "还没有可用的 Dify 工作流，请先在插件面板「Dify 工作流」中添加。"
         spec = pick_workflow(specs, workflow)
         inputs: dict[str, Any] = dict(spec.extra_inputs)
-        if text:
-            inputs[spec.input_key or DEFAULT_INPUT_KEY] = text
+        if text and spec.input_key:
+            inputs[spec.input_key] = text
         if extra_inputs:
             for key, value in extra_inputs.items():
-                if str(key) == (spec.input_key or DEFAULT_INPUT_KEY):
+                if str(key) == spec.input_key:
                     continue  # text 优先
                 inputs[str(key)] = value
         if not inputs:
@@ -394,7 +602,7 @@ class DifyPlugin(Star):
             return f"Dify 工作流「{spec.name}」调用失败：{message}{_hint_for_error(message)}"
 
         rendered = _render_value(result.get("output"))
-        max_chars = _cfg_int(self.config, "max_output_chars", 4000)
+        max_chars = self._max_output_chars()
         if max_chars > 0 and len(rendered) > max_chars:
             rendered = (
                 rendered[:max_chars]
@@ -430,27 +638,24 @@ class DifyPlugin(Star):
                 result = event.plain_result(
                     "可用 Dify 工作流：\n" + describe_workflows(specs)
                     if specs
-                    else "还没有配置 Dify 工作流。"
+                    else "还没有配置 Dify 工作流，请在 AstrBot 插件面板「Dify 工作流」中添加。"
                 )
                 result.use_markdown(False)
                 yield result
                 return
 
-            try:
-                specs = self.get_specs()
-            except DifyConfigError as e:
-                yield event.plain_result(f"Dify 配置错误：{e}")
-                return
+            specs = self.get_specs()
             if not specs:
-                yield event.plain_result("还没有配置 Dify 工作流，请先在插件配置中填写。")
+                yield event.plain_result(
+                    "还没有配置 Dify 工作流，请在 AstrBot 插件面板「Dify 工作流」中添加。"
+                )
                 return
 
             workflow, text = self._split_workflow_argument(specs, args)
             if not text:
-                result = event.plain_result(
+                yield event.plain_result(
                     f"请在指令后输入内容，例如：/dify {workflow.name} 你要处理的内容"
                 )
-                yield result
                 return
 
             try:
@@ -504,6 +709,7 @@ class DifyPlugin(Star):
             "/dify <工作流名> <内容> —— 指定工作流",
             '/dify -w "<工作流名>" <内容> —— 显式指定工作流（名称含空格时加引号）',
             "/dify 列表 —— 查看已配置工作流",
+            "工作流在 AstrBot 插件面板「Dify 工作流」中配置。",
             count,
         ]
         if names:

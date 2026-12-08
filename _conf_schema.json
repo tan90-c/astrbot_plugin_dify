@@ -1,117 +1,110 @@
 {
-  "_basic_section": {
-    "description": "=== Dify 连接（全局默认，workflows 中可逐项覆盖）===",
-    "type": "text",
-    "invisible": true
-  },
-  "base_url": {
-    "description": "Dify 地址",
-    "type": "string",
-    "default": "",
-    "hint": "官方：https://api.dify.ai ；自建：http://你的IP:5001 或 https://域名/dify。只填到 /v1 即可（不带 /v1 会自动补）。也可直接填完整的 .../v1/workflows/run。"
-  },
-  "api_key": {
-    "description": "Dify 工作流 API Key",
-    "type": "string",
-    "default": "",
-    "hint": "Dify 应用 → 访问 API → API 密钥（app- 开头）。多个工作流可在 workflows 里分别填。"
-  },
-  "input_key": {
-    "description": "默认输入变量名",
-    "type": "string",
-    "default": "query",
-    "hint": "用户消息写入 Dify 工作流的哪个输入变量。必须与 Dify「开始」节点里的变量名一致。"
-  },
-  "output_key": {
-    "description": "默认输出变量名",
-    "type": "string",
-    "default": "result",
-    "hint": "从 outputs 中取哪个字段作为回复；填 result 表示 outputs.result。找不到时会退回整个 outputs。支持 a.b 嵌套。"
-  },
-  "response_mode": {
-    "description": "响应模式",
-    "type": "string",
-    "default": "auto",
-    "hint": "auto（推荐，先 streaming，不支持则自动降级 blocking）/ streaming / blocking。长工作流务必用 auto 或 streaming。"
-  },
-  "timeout_seconds": {
-    "description": "单次工作流最长等待（秒）",
-    "type": "int",
-    "default": 600,
-    "hint": "默认 600 秒。超过后返回超时提示；长流程建议 900~1800。"
-  },
-  "idle_timeout_seconds": {
-    "description": "streaming 无数据超时（秒）",
-    "type": "int",
-    "default": 180,
-    "hint": "SSE 连续多少秒没有数据就认为连接异常；若已拿到 run_id 会自动转查询接口续等。"
-  },
-  "max_retries": {
-    "description": "可重试错误的最大重试次数",
-    "type": "int",
-    "default": 2,
-    "hint": "仅对「连接失败 / 429 / 503」等确定未执行的错误重试；5xx 结果未知时不会重试，避免任务双跑。"
-  },
-  "poll_interval_seconds": {
-    "description": "断线后轮询间隔（秒）",
-    "type": "int",
-    "default": 3
-  },
-  "verify_ssl": {
-    "description": "校验 HTTPS 证书",
-    "type": "bool",
-    "default": true,
-    "hint": "自建 Dify 使用自签名证书时可关闭。"
-  },
-  "trust_env": {
-    "description": "使用系统代理环境变量",
-    "type": "bool",
-    "default": true,
-    "hint": "自建 Dify 在内网、而机器上配置了 HTTP_PROXY 时，关闭此项可直连（忽略代理）。"
-  },
-  "max_output_chars": {
-    "description": "回复最大字符数",
-    "type": "int",
-    "default": 4000,
-    "hint": "超过后截断并提示；0 表示不限制。"
-  },
-  "_workflow_section": {
-    "description": "=== 多工作流（可选）===",
-    "type": "text",
-    "invisible": true
-  },
-  "workflows": {
-    "description": "工作流列表（JSON）",
-    "type": "text",
-    "default": "[]",
-    "hint": "留空 [] 表示只用上面的全局配置。示例：[{\"name\":\"角色查询\",\"description\":\"查角色\",\"api_key\":\"app-xxx\",\"base_url\":\"http://10.0.0.5:5001\",\"input_key\":\"role_id\",\"output_key\":\"result\"}]。每项可选 run_url 直接填完整地址。"
-  },
-  "default_workflow": {
-    "description": "默认工作流名称",
-    "type": "string",
-    "default": "",
-    "hint": "留空则用 workflows 中的第一个。"
-  },
-  "_behavior_section": {
-    "description": "=== 功能开关 ===",
-    "type": "text",
-    "invisible": true
-  },
   "command_enabled": {
     "description": "启用 /dify 指令",
     "type": "bool",
-    "default": true
+    "default": true,
+    "hint": "关闭后只保留 LLM 工具（若已开启）。"
   },
   "llm_tool_enabled": {
     "description": "注册为 LLM 工具",
     "type": "bool",
     "default": true,
-    "hint": "开启后大模型可自动调用 dify_run_workflow；关闭则只保留 /dify 指令。"
+    "hint": "开启后大模型可自动调用 dify_run_workflow；工作流在插件面板中配置。"
   },
-  "debug": {
-    "description": "调试日志",
-    "type": "bool",
-    "default": false,
-    "hint": "打印请求地址与输入变量名（不打印 api_key）。"
+  "network": {
+    "type": "object",
+    "description": "网络与高级设置",
+    "collapsed": true,
+    "items": {
+      "trust_env": {
+        "description": "使用系统代理环境变量",
+        "type": "bool",
+        "default": true,
+        "hint": "自建 Dify 在内网、而机器上配置了 HTTP_PROXY 时，关闭此项可直连。"
+      },
+      "verify_ssl": {
+        "description": "校验 HTTPS 证书",
+        "type": "bool",
+        "default": true,
+        "hint": "自建 Dify 使用自签名证书时可关闭。"
+      },
+      "max_retries": {
+        "description": "可重试错误的最大重试次数",
+        "type": "int",
+        "default": 2,
+        "hint": "仅对连接失败 / 429 / 503 等确定未执行的错误重试。"
+      },
+      "poll_interval_seconds": {
+        "description": "断线后轮询间隔（秒）",
+        "type": "int",
+        "default": 3
+      },
+      "idle_timeout_seconds": {
+        "description": "streaming 无数据超时（秒）",
+        "type": "int",
+        "default": 180
+      },
+      "debug": {
+        "description": "调试日志",
+        "type": "bool",
+        "default": false,
+        "hint": "打印请求地址与输入变量名（不打印 api_key）。"
+      }
+    }
+  },
+  "base_url": {
+    "description": "旧版：Dify 地址",
+    "type": "string",
+    "default": "",
+    "invisible": true
+  },
+  "api_key": {
+    "description": "旧版：Dify API Key",
+    "type": "string",
+    "default": "",
+    "secret": true,
+    "invisible": true
+  },
+  "input_key": {
+    "description": "旧版：输入变量名",
+    "type": "string",
+    "default": "query",
+    "invisible": true
+  },
+  "output_key": {
+    "description": "旧版：输出变量名",
+    "type": "string",
+    "default": "result",
+    "invisible": true
+  },
+  "response_mode": {
+    "description": "旧版：响应模式",
+    "type": "string",
+    "default": "auto",
+    "invisible": true
+  },
+  "timeout_seconds": {
+    "description": "旧版：超时秒数",
+    "type": "int",
+    "default": 600,
+    "invisible": true
+  },
+  "workflows": {
+    "description": "旧版：工作流列表",
+    "type": "text",
+    "default": "[]",
+    "invisible": true
+  },
+  "default_workflow": {
+    "description": "旧版：默认工作流",
+    "type": "string",
+    "default": "",
+    "invisible": true
+  },
+  "max_output_chars": {
+    "description": "旧版：回复最大字符数",
+    "type": "int",
+    "default": 4000,
+    "invisible": true
   }
 }
