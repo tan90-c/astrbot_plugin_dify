@@ -117,6 +117,7 @@ class WorkflowSpec:
     input_key: str = DEFAULT_INPUT_KEY
     output_key: str = DEFAULT_OUTPUT_KEY
     extra_inputs: dict[str, Any] = field(default_factory=dict)
+    required_inputs: list[dict[str, Any]] = field(default_factory=list)
     description: str = ""
     response_mode: str = "auto"
     timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS
@@ -260,7 +261,30 @@ def describe_workflows(specs: list[WorkflowSpec]) -> str:
     lines = []
     for i, spec in enumerate(specs, 1):
         desc = f"：{spec.description}" if spec.description else ""
-        lines.append(f"{i}. {spec.name}{desc}（输入变量：{spec.input_key}）")
+        parts = []
+        if spec.input_key:
+            parts.append(f"主输入：{spec.input_key}")
+        required = [
+            item for item in spec.required_inputs if item.get("required", True)
+        ]
+        optional = [
+            item for item in spec.required_inputs if not item.get("required", True)
+        ]
+
+        def render(items: list[dict[str, Any]]) -> str:
+            values = []
+            for item in items:
+                name = str(item.get("name") or "").strip()
+                note = str(item.get("description") or "").strip()
+                values.append(f"{name}（{note}）" if note else name)
+            return "、".join(values)
+
+        if required:
+            parts.append("必填参数：" + render(required))
+        if optional:
+            parts.append("可选参数：" + render(optional))
+        suffix = f"（{'；'.join(parts)}）" if parts else ""
+        lines.append(f"{i}. {spec.name}{desc}{suffix}")
     return "\n".join(lines)
 
 

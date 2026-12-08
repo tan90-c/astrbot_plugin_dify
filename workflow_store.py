@@ -178,6 +178,43 @@ def normalize_entry(
     if len(extra) > 50:
         raise ValueError(f"工作流「{name}」的固定输入过多")
 
+    raw_required = raw.get("required_inputs") or raw.get("params") or []
+    if isinstance(raw_required, str):
+        text = raw_required.strip()
+        if text:
+            try:
+                raw_required = json.loads(text)
+            except json.JSONDecodeError as e:
+                raise ValueError(f"工作流「{name}」的调用参数不是合法 JSON：{e.msg}") from e
+        else:
+            raw_required = []
+    if raw_required is None:
+        raw_required = []
+    if not isinstance(raw_required, list):
+        raise ValueError(f"工作流「{name}」的调用参数必须是数组")
+    if len(raw_required) > 20:
+        raise ValueError(f"工作流「{name}」的调用参数过多（最多 20 个）")
+    required_inputs: list[dict[str, Any]] = []
+    seen_required: set[str] = set()
+    for j, item in enumerate(raw_required):
+        if isinstance(item, str):
+            item = {"name": item}
+        if not isinstance(item, dict):
+            raise ValueError(f"工作流「{name}」第 {j + 1} 个调用参数格式错误")
+        param_name = _clean_str(item.get("name"), 64)
+        if not param_name:
+            raise ValueError(f"工作流「{name}」第 {j + 1} 个调用参数缺少变量名")
+        if param_name in seen_required:
+            raise ValueError(f"工作流「{name}」的调用参数重复：{param_name}")
+        seen_required.add(param_name)
+        required_inputs.append(
+            {
+                "name": param_name,
+                "description": _clean_str(item.get("description"), 200),
+                "required": _clean_bool(item.get("required"), True),
+            }
+        )
+
     settings = settings or default_settings()
     timeout = _clean_int(
         raw.get("timeout_seconds", 0), 0, 0, 86400
@@ -194,6 +231,7 @@ def normalize_entry(
         "response_mode": mode,
         "timeout_seconds": timeout,
         "extra_inputs": {str(k)[:64]: v for k, v in extra.items()},
+        "required_inputs": required_inputs,
         "enabled": enabled,
     }
 
@@ -293,6 +331,7 @@ def entry_to_spec(entry: dict[str, Any], settings: dict[str, Any] | None = None)
         input_key=str(entry.get("input_key") or ""),
         output_key=str(entry.get("output_key") or ""),
         extra_inputs=dict(entry.get("extra_inputs") or {}),
+        required_inputs=list(entry.get("required_inputs") or []),
         description=str(entry.get("description") or ""),
         response_mode=str(entry.get("response_mode") or "auto"),
         timeout_seconds=timeout,
@@ -358,6 +397,7 @@ def store_from_legacy_config(config: Any) -> dict[str, Any]:
                 "response_mode": spec.response_mode,
                 "timeout_seconds": spec.timeout_seconds,
                 "extra_inputs": dict(spec.extra_inputs),
+                "required_inputs": [],
                 "enabled": True,
             }
         )

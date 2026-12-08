@@ -823,6 +823,90 @@ async def test_input_merge(plugin: types.ModuleType) -> None:
     check("请先调用 dify_list_workflows" in str(no_wf), "工具必须指定工作流")
 
 
+async def test_required_inputs(plugin: types.ModuleType) -> None:
+    """多个必填参数缺失时必须拒绝执行，并把缺失项告诉 LLM。"""
+
+    class CaptureClient:
+        def __init__(self):
+            self.calls = []
+
+        async def run(self, spec, inputs, user, **kwargs):
+            self.calls.append(dict(inputs))
+            return {
+                "ok": True,
+                "output": "ok",
+                "error": "",
+                "workflow_run_id": None,
+                "mode": "test",
+                "elapsed": 0,
+            }
+
+    instance, _, _ = make_plugin(plugin, {})
+    workflow = {
+        "name": "画像",
+        "base_url": "",
+        "run_url": "http://127.0.0.1:1/v1/workflows/run",
+        "api_key": "app-test",
+        "input_key": "",
+        "output_key": "result",
+        "response_mode": "auto",
+        "timeout_seconds": 30,
+        "extra_inputs": {},
+        "required_inputs": [
+            {"name": "role_id", "description": "角色 ID", "required": True},
+            {"name": "reason", "description": "查询原因", "required": True},
+        ],
+        "enabled": True,
+    }
+    instance.store.save(
+        {
+            "version": 1,
+            "settings": {"max_output_chars": 4000, "default_timeout_seconds": 30},
+            "workflows": [workflow],
+        }
+    )
+    capture = CaptureClient()
+    instance.client = capture
+
+    res = await instance.run_workflow(
+        text="查询角色 123 的画像",
+        workflow="画像",
+        extra_inputs={"role_id": "123"},
+    )
+    check("缺少必填参数：reason" in res, f"缺 reason 拒绝：{res}")
+    check(not capture.calls, "缺参数时不得执行")
+
+    res = await instance.run_workflow(
+        text="查询角色 123 的画像",
+        workflow="画像",
+        extra_inputs={"role_id": "123", "reason": "核对充值"},
+    )
+    check(res == "ok", f"参数齐全执行：{res}")
+    check(capture.calls[-1].get("reason") == "核对充值", "reason 已传入")
+
+    described = plugin.describe_workflows(instance.get_specs())
+    check("必填参数" in described and "reason" in described, f"清单含必填参数：{described}")
+
+    main_mod = sys.modules["astrbot_plugin_dify.main"]
+    raw_workflow = dict(workflow)
+    raw_workflow["api_key"] = ""
+    main_mod.request.payload = {
+        "workflow": raw_workflow,
+        "test_text": "",
+        "inputs": {"role_id": "123"},
+    }
+    result = await instance.panel_test()
+    check(
+        result["_json"].get("ok") is False
+        and "reason" in result["_json"].get("error", ""),
+        f"面板测试缺参数拒绝：{result}",
+    )
+
+    main_mod.request.payload["inputs"] = {"role_id": "123", "reason": "核对充值"}
+    result = await instance.panel_test()
+    check(result["_json"].get("ok") is True, f"面板测试参数齐全：{result}")
+
+
 async def main() -> None:
     # 本机代理会拦截 127.0.0.1，测试直连
     for key in ("NO_PROXY", "no_proxy"):
@@ -847,6 +931,7 @@ async def main() -> None:
         await test_plugin(plugin, port)
         await test_panel(plugin, port)
         await test_input_merge(plugin)
+        await test_required_inputs(plugin)
         print("ALL TESTS PASSED")
     finally:
         server.shutdown()

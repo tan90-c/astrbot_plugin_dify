@@ -141,9 +141,15 @@ function normalizeItem(raw) {
     response_mode: String(raw?.response_mode || "auto"),
     timeout_seconds: Number(raw?.timeout_seconds || 0),
     extra_inputs: extra,
+    required_inputs: (Array.isArray(raw?.required_inputs) ? raw.required_inputs : []).map((p) => ({
+      name: String(p?.name || ""),
+      description: String(p?.description || ""),
+      required: p?.required !== false,
+    })),
     enabled: raw?.enabled !== false,
     _extraRaw: hasExtra ? JSON.stringify(extra, null, 2) : "",
     _testText: "",
+    _testInputsRaw: "",
   };
 }
 
@@ -276,6 +282,10 @@ function renderEditor() {
   field("timeout_seconds").value = item.timeout_seconds || "";
   field("extra_inputs").value = item._extraRaw;
   field("test_text").value = item._testText || "";
+  field("test_inputs").value = item._testInputsRaw || "";
+  field("test_text").placeholder = item.input_key
+    ? `测试输入，会写入 ${item.input_key}`
+    : "该工作流没有主输入变量，请在下方测试参数中填写";
 
   const keyInput = field("api_key");
   keyInput.placeholder = item.api_key_masked
@@ -289,8 +299,50 @@ function renderEditor() {
   advanced.hidden = !expanded.has(item._id);
   toggle.textContent = advanced.hidden ? "高级选项" : "收起高级选项";
 
+  const paramsBox = node.querySelector('[data-role="params"]');
+  if (paramsBox) {
+    for (const param of item.required_inputs || []) {
+      paramsBox.appendChild(renderParamRow(param));
+    }
+  }
+
   updateChip(node, item);
   els.editorView.replaceChildren(node);
+}
+
+function renderParamRow(param) {
+  const row = document.createElement("div");
+  row.className = "param-row";
+  row.setAttribute("data-role", "param-row");
+
+  const name = document.createElement("input");
+  name.dataset.param = "name";
+  name.placeholder = "变量名，如 role_id";
+  name.maxLength = 64;
+  name.value = param.name || "";
+
+  const desc = document.createElement("input");
+  desc.dataset.param = "description";
+  desc.placeholder = "说明，如 角色 ID";
+  desc.maxLength = 200;
+  desc.value = param.description || "";
+
+  const label = document.createElement("label");
+  label.className = "param-required";
+  const check = document.createElement("input");
+  check.type = "checkbox";
+  check.dataset.param = "required";
+  check.checked = param.required !== false;
+  label.append(check, document.createTextNode("必填"));
+
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "btn small danger-ghost";
+  remove.dataset.action = "remove-param";
+  remove.textContent = "删除";
+
+  row.append(name, desc, label, remove);
+  return row;
 }
 
 function updateChip(node, item) {
@@ -331,8 +383,19 @@ function syncEditor() {
     else if (name === "api_key") item.api_key = el.value.trim();
     else if (name === "extra_inputs") item._extraRaw = el.value;
     else if (name === "test_text") item._testText = el.value;
+    else if (name === "test_inputs") item._testInputsRaw = el.value;
     else if (name === "timeout_seconds") item.timeout_seconds = Number(el.value || 0);
     else item[name] = el.value;
+  }
+  const paramsBox = els.editorView.querySelector('[data-role="params"]');
+  if (paramsBox) {
+    item.required_inputs = [...paramsBox.querySelectorAll('[data-role="param-row"]')]
+      .map((row) => ({
+        name: row.querySelector('[data-param="name"]').value.trim(),
+        description: row.querySelector('[data-param="description"]').value.trim(),
+        required: row.querySelector('[data-param="required"]').checked,
+      }))
+      .filter((param) => param.name);
   }
 }
 
@@ -355,6 +418,21 @@ function buildWorkflowPayload(item) {
   if (!item.base_url.trim() && !item.run_url.trim()) {
     throw new Error(`工作流「${name}」缺少 Dify 地址`);
   }
+  const requiredInputs = [];
+  const seenParams = new Set();
+  for (const param of item.required_inputs || []) {
+    const paramName = (param.name || "").trim();
+    if (!paramName) continue;
+    if (seenParams.has(paramName)) {
+      throw new Error(`工作流「${name}」的调用参数重复：${paramName}`);
+    }
+    seenParams.add(paramName);
+    requiredInputs.push({
+      name: paramName,
+      description: (param.description || "").trim(),
+      required: param.required !== false,
+    });
+  }
   return {
     name,
     description: (item.description || "").trim(),
@@ -367,6 +445,7 @@ function buildWorkflowPayload(item) {
     response_mode: item.response_mode || "auto",
     timeout_seconds: Number(item.timeout_seconds || 0),
     extra_inputs: extra.value,
+    required_inputs: requiredInputs,
     enabled: Boolean(item.enabled),
   };
 }
@@ -512,6 +591,11 @@ async function testSelected() {
     toast(errText(err), true);
     return;
   }
+  const testInputs = parseExtra(item._testInputsRaw);
+  if (!testInputs.ok) {
+    toast(testInputs.error, true);
+    return;
+  }
 
   if (button) {
     button.disabled = true;
@@ -527,6 +611,7 @@ async function testSelected() {
     const result = await bridge.apiPost("panel/test", {
       workflow: wf,
       test_text: (item._testText || "").trim() || "你好",
+      inputs: testInputs.value,
     });
     if (result && result.ok) {
       if (resultBox) resultBox.textContent = result.output || "（工作流没有返回内容）";
@@ -554,9 +639,14 @@ function bindEditorEvents() {
   els.editorView.addEventListener("input", (ev) => {
     const target = ev.target;
     const name = target?.dataset?.field;
-    if (!name) return;
+    const paramName = target?.dataset?.param;
+    if (!name && !paramName) return;
     const item = selectedItem();
     if (!item) return;
+    if (paramName) {
+      setDirty(true);
+      return;
+    }
 
     if (name === "enabled") {
       item.enabled = target.checked;
@@ -575,6 +665,9 @@ function bindEditorEvents() {
       item.timeout_seconds = Number(target.value || 0);
     } else if (name === "test_text") {
       item._testText = target.value;
+      return;
+    } else if (name === "test_inputs") {
+      item._testInputsRaw = target.value;
       return;
     } else if (name === "name") {
       const old = item.name;
@@ -597,6 +690,20 @@ function bindEditorEvents() {
     }
     if (action === "run-test") {
       testSelected();
+      return;
+    }
+    if (action === "add-param") {
+      const box = els.editorView.querySelector('[data-role="params"]');
+      if (!box) return;
+      const row = renderParamRow({ name: "", description: "", required: true });
+      box.appendChild(row);
+      row.querySelector('[data-param="name"]')?.focus();
+      setDirty(true);
+      return;
+    }
+    if (action === "remove-param") {
+      ev.target.closest('[data-role="param-row"]')?.remove();
+      setDirty(true);
       return;
     }
     if (action === "toggle-advanced") {

@@ -83,7 +83,7 @@ from .workflow_store import (
     store_to_specs,
 )
 
-PLUGIN_VERSION = "1.2.0"
+PLUGIN_VERSION = "1.3.0"
 PANEL_VIEW = "workflow"
 
 _PLUGIN: "DifyPlugin | None" = None
@@ -231,6 +231,25 @@ def _hint_for_error(message: str) -> str:
     return ("；提示：" + "；".join(hints)) if hints else ""
 
 
+def _missing_required(spec: WorkflowSpec, inputs: dict[str, Any]) -> list[str]:
+    """返回缺失的必填调用参数（按配置顺序）。"""
+    missing: list[str] = []
+    for item in spec.required_inputs:
+        if not item.get("required", True):
+            continue
+        name = str(item.get("name") or "").strip()
+        if not name:
+            continue
+        value = inputs.get(name)
+        if value is None:
+            missing.append(name)
+        elif isinstance(value, str) and not value.strip():
+            missing.append(name)
+        elif isinstance(value, (list, dict)) and not value:
+            missing.append(name)
+    return missing
+
+
 # --------------------------------------------------------------------------- #
 # LLM 工具
 # --------------------------------------------------------------------------- #
@@ -242,8 +261,8 @@ class DifyListWorkflowsTool(FunctionTool[AstrAgentContext]):
 
     name: str = "dify_list_workflows"
     description: str = (
-        "列出当前 AstrBot 已配置的 Dify 工作流（名称、说明、输入变量）。"
-        "当用户想用 Dify 工作流处理任务但不确定有哪些工作流时先调用它。"
+        "列出当前 AstrBot 已配置的 Dify 工作流（名称、说明、主输入、必填/可选参数）。"
+        "调用工作流前先调用它，确认要传哪些参数。"
     )
     parameters: dict = Field(
         default_factory=lambda: {
@@ -277,8 +296,9 @@ class DifyRunWorkflowTool(FunctionTool[AstrAgentContext]):
         "调用 Dify 工作流处理用户的请求并返回工作流输出。"
         "workflow 必填：先调用 dify_list_workflows 查看可用名称，再选择最合适的一个；"
         "text 填用户原始需求；"
-        "inputs 可选：若用户请求里含结构化参数（如角色 ID、订单号），"
-        "把主输入变量也放进 inputs（键名见工作流列表），它的值优先于 text；text 仍填用户原话。"
+        "inputs 用于传工作流参数：从用户消息中提取清单里的必填/可选参数，"
+        "键名必须与 dify_list_workflows 返回的一致；缺少任何一个必填参数时不要调用，"
+        "先向用户询问缺少的参数，拿到后再调用。"
         "工作流耗时可能较长，调用后耐心等待结果。"
     )
     parameters: dict = Field(
@@ -296,8 +316,8 @@ class DifyRunWorkflowTool(FunctionTool[AstrAgentContext]):
                 "inputs": {
                     "type": "object",
                     "description": (
-                        "输入变量（可选），如 {\"role_id\": \"12345\", \"server\": \"1\"}。"
-                        "主输入变量在这里给出时会优先于 text。"
+                        "工作流参数，如 {\"role_id\": \"12345\", \"reason\": \"核对充值\"}。"
+                        "必须覆盖 dify_list_workflows 列出的全部必填参数。"
                     ),
                     "additionalProperties": True,
                 },
@@ -469,10 +489,27 @@ class DifyPlugin(Star):
 
         # 面板测试限时，避免一直转圈
         spec.timeout_seconds = min(spec.timeout_seconds, 120)
+        raw_inputs = payload.get("inputs")
+        if raw_inputs is not None and not isinstance(raw_inputs, dict):
+            return error_response("inputs 必须是 JSON 对象", status_code=400)
         test_text = str(payload.get("test_text") or "你好").strip()[:2000]
         inputs = dict(spec.extra_inputs)
-        if spec.input_key:
-            inputs[spec.input_key] = test_text
+        if isinstance(raw_inputs, dict):
+            for key, value in raw_inputs.items():
+                inputs[str(key)] = value
+        if spec.input_key and test_text:
+            current = inputs.get(spec.input_key)
+            if current is None or (isinstance(current, str) and not current.strip()):
+                inputs[spec.input_key] = test_text
+        missing = _missing_required(spec, inputs)
+        if missing:
+            return json_response(
+                {
+                    "ok": False,
+                    "error": "缺少必填参数：" + "、".join(missing),
+                    "elapsed": 0,
+                }
+            )
 
         try:
             result = await self.client.run(spec, inputs, "astrbot-panel-test")
@@ -637,6 +674,13 @@ class DifyPlugin(Star):
                 inputs[spec.input_key] = main_value
         if not inputs:
             return f"Dify 工作流「{spec.name}」没有输入内容。"
+        missing = _missing_required(spec, inputs)
+        if missing:
+            return (
+                "缺少必填参数："
+                + "、".join(missing)
+                + "。请先向用户询问这些参数，拿到后再调用；不要用空值执行工作流。"
+            )
 
         result = await self.client.run(spec, inputs, _user_id(event))
         if not result.get("ok"):
