@@ -287,7 +287,7 @@ class DifyRunWorkflowTool(FunctionTool[AstrAgentContext]):
     "mod-maker",
     "Dify 工作流接入：/dify 指令与 LLM 工具，支持 Dify Cloud 与自建 Dify",
     PLUGIN_VERSION,
-    "",
+    "https://github.com/tan90-c/astrbot_plugin_dify",
 )
 class DifyPlugin(Star):
     def __init__(self, context: Context, config: Any = None):

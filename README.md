@@ -5,6 +5,8 @@
 支持 **Dify Cloud** 与 **自建 Dify**（任意域名、端口、路径前缀、http/https）。
 适用于 Dify 的 **Workflow（工作流）应用**，接口为 `POST /v1/workflows/run`；Chatflow / Chatbot 应用不走这个接口。
 
+仓库：<https://github.com/tan90-c/astrbot_plugin_dify>
+
 ## 功能
 
 - 指令调用：`/dify 内容`、`/dify 工作流名 内容`、`/dify 列表`
@@ -19,6 +21,9 @@
 1. 把整个 `astrbot_plugin_dify` 目录放到 AstrBot 的 `data/plugins/` 下。
 2. 重启 AstrBot（未开 `ASTRBOT_RELOAD=1` 时热重载不生效）。
 3. 在 WebUI → 插件配置中填写 Dify 地址与 API Key。
+
+也可以在 AstrBot WebUI 的插件管理里直接用仓库地址安装：
+`https://github.com/tan90-c/astrbot_plugin_dify`
 
 依赖：`httpx`（AstrBot 自带）。Python 3.10+。
 

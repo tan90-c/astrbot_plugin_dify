@@ -3,7 +3,7 @@ display_name: Dify 工作流接入
 desc: 把 Dify 工作流接入 AstrBot：/dify 指令与 LLM 工具，支持 Dify Cloud 和自建 Dify（任意域名/端口/路径前缀），streaming + blocking + 断线轮询续等。
 version: "1.0.0"
 author: "mod-maker"
-repo: ""
+repo: "https://github.com/tan90-c/astrbot_plugin_dify"
 astrbot_version: ">=4.0.0"
 tags:
   - dify
