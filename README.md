@@ -132,3 +132,7 @@ python -m venv .venv
 ```
 
 输出 `ALL TESTS PASSED` 即通过。
+
+---
+
+插件图标使用 Dify 官方 Logo（取自 [langgenius/dify](https://github.com/langgenius/dify) 仓库），仅用于标识本插件与 Dify 的集成关系。
