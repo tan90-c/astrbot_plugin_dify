@@ -123,8 +123,16 @@ def _cfg_int(config: Any, key: str, default: int) -> int:
 
 def _cfg_bool(config: Any, key: str, default: bool = False) -> bool:
     value = _cfg(config, key, default)
+    return _to_bool(value, default)
+
+
+def _to_bool(value: Any, default: bool = False) -> bool:
+    if isinstance(value, bool):
+        return value
     if isinstance(value, str):
         return value.strip().lower() in ("1", "true", "yes", "on", "是")
+    if value is None:
+        return default
     return bool(value)
 
 
@@ -343,9 +351,11 @@ class DifyPlugin(Star):
 
         self._migrate_legacy_config()
         self.client = self._build_client()
+        self._tools: list[FunctionTool] = []
 
         if _cfg_bool(self.config, "llm_tool_enabled", True):
             tools = [DifyListWorkflowsTool(), DifyRunWorkflowTool()]
+            self._tools = tools
             timeout = self._max_timeout()
             for tool in tools:
                 try:
@@ -364,6 +374,14 @@ class DifyPlugin(Star):
             self._safe_spec_count(),
             PANEL_VIEW,
         )
+
+    def _refresh_tool_timeout(self) -> None:
+        timeout = self._max_timeout()
+        for tool in getattr(self, "_tools", []):
+            try:
+                tool.execution_timeout = float(timeout + 60)
+            except Exception:
+                pass
 
     # -- 面板注册 ---------------------------------------------------------- #
 
@@ -414,6 +432,7 @@ class DifyPlugin(Star):
             return error_response(f"保存失败：{e}", status_code=500)
         try:
             self.reload_config()
+            self._refresh_tool_timeout()
         except Exception:
             logger.exception("Dify 保存后重建客户端失败")
         logger.info("Dify 面板已保存 %s 个工作流", len(new_store["workflows"]))
@@ -481,21 +500,24 @@ class DifyPlugin(Star):
 
     def _net(self, key: str, default: Any) -> Any:
         net = _cfg(self.config, "network", None)
-        if isinstance(net, dict) and key in net:
-            return net[key]
+        if net is not None:
+            missing = object()
+            value = _cfg(net, key, missing)
+            if value is not missing:
+                return value
         return _cfg(self.config, key, default)
 
     def _build_client(self) -> DifyClient:
         return DifyClient(
             max_retries=int(self._net("max_retries", 2) or 0),
             poll_interval=int(self._net("poll_interval_seconds", 3) or 3),
-            verify_ssl=bool(self._net("verify_ssl", True)),
+            verify_ssl=_to_bool(self._net("verify_ssl", True), True),
             idle_timeout=int(
                 self._net("idle_timeout_seconds", DEFAULT_IDLE_TIMEOUT_SECONDS)
                 or DEFAULT_IDLE_TIMEOUT_SECONDS
             ),
-            debug=bool(self._net("debug", False)),
-            trust_env=bool(self._net("trust_env", True)),
+            debug=_to_bool(self._net("debug", False), False),
+            trust_env=_to_bool(self._net("trust_env", True), True),
         )
 
     def reload_config(self) -> None:
